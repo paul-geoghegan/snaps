@@ -64,19 +64,17 @@ $(DEVMODE_SNAP_NAMES:%=install-%):
 enable-user-daemons:
 	sudo snap set system experimental.user-daemons=true
 
-# Install any speech-provider-* snap (e.g. speech-provider-piper, speech-provider-espeak),
-# ensuring the user-daemons feature flag is enabled first. Also installs any
-# components (e.g. piper voice packs) built alongside the snap, if present.
+# Install any speech-provider-* snap (e.g. speech-provider-piper,
+# speech-provider-espeak), ensuring the user-daemons feature flag in snapd is
+# enabled first. Piper voice components are not installed here; every
+# speak-speech-provider-piper-voice-* target installs the one component it
+# speaks with on demand .
 $(SPEECH_PROVIDER_NAMES:%=install-%): install-speech-provider-%:
 	@shopt -s nullglob; \
 	files=("$(SNAP_OUTPUT_DIR)"/speech-provider-$*_*.snap); \
-	components=("$(SNAP_OUTPUT_DIR)"/speech-provider-$*+*.comp); \
 	$(MAKE) enable-user-daemons; \
 	set -x; \
-	sudo snap install --dangerous "$${files[@]}"; \
-	if [ "$${#components[@]}" -gt 0 ]; then \
-		sudo snap install --dangerous "$${components[@]}"; \
-	fi
+	sudo snap install --dangerous "$${files[@]}"
 
 # Install any other top-level snap that doesn't need special handling.
 $(OTHER_SNAP_NAMES:%=install-%):
@@ -101,11 +99,19 @@ connect: $(SPEECH_PROVIDER_NAMES:%=connect-%)
 # Speak each locale's test phrase with every voice defined for that locale in voices.yaml.
 speak-speech-provider-piper: $(PIPER_VOICES:%=speak-speech-provider-piper-voice-%)
 
-# Speak a locale's test phrase with one specific voice (e.g. en_GB-alan-medium).
-# Times the command and fails if it exits too quickly (<0.1s) to have actually
-# spoken anything, which indicates a silent failure (e.g. bad voice metadata).
+# Speak a locale's test phrase with one specific voice (e.g. en_GB-alan-medium),
+# installing the component providing that voice first, if it isn't installed
+# already. Times the command and fails if it exits too quickly (<0.1s) to have
+# actually spoken anything, which indicates a silent failure (e.g. bad voice
+# metadata).
 $(PIPER_VOICES:%=speak-speech-provider-piper-voice-%):
 	@voice="$(subst speak-speech-provider-piper-voice-,,$@)"; \
+	comp="voices-$$(printf '%s' "$$voice" | tr '[:upper:]' '[:lower:]' | tr '_' '-')"; \
+	snap components speech-provider-piper 2>/dev/null | grep -q "^speech-provider-piper+$${comp}[[:space:]][[:space:]]*installed" || { \
+		shopt -s nullglob; \
+		comps=("$(SNAP_OUTPUT_DIR)"/speech-provider-piper+$${comp}_*.comp); \
+		sudo snap install --dangerous "$${comps[@]}"; \
+	}; \
 	locale="$${voice%%-*}"; \
 	locale="$${locale/_/-}"; \
 	phrase="$$(yq -r --arg locale "$$locale" '.[$$locale].test_phrase' speech-provider-piper/voices.yaml)"; \
@@ -126,5 +132,7 @@ speak-speech-provider-espeak:
 speak: $(SPEECH_PROVIDER_NAMES:%=speak-%)
 
 # Run the test script to verify that the snaps and their interfaces are working correctly.
+# It runs inside one of the project's workshops: `workshop run silent test` (null-sink
+# audio, used in CI) or `workshop run audible test` (host audio); see .workshop/.
 test:
 	./tests/test_snap_interfaces.sh
