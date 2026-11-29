@@ -13,11 +13,15 @@ DEVMODE_SNAP_NAMES := orca-spiel spiel-it
 SPEECH_PROVIDER_NAMES := $(filter speech-provider-%,$(SNAP_NAMES))
 OTHER_SNAP_NAMES := $(filter-out $(DEVMODE_SNAP_NAMES) $(SPEECH_PROVIDER_NAMES),$(SNAP_NAMES))
 # Individual voice identifiers (e.g. en_GB-alan-medium), matching the IDENTIFIER
-# column shown by `orca-spiel.spiel -V` and accepted by its -v flag.
-PIPER_VOICES := $(shell yq -r '. as $$root | keys_unsorted[] as $$locale | $$root[$$locale].voices[] | ($$locale | sub("-";"_")) + "-" + .' speech-provider-piper/voices.yaml)
+# column shown by `orca-spiel.spiel -V` and accepted by its -v flag. Defaults to
+# every voice in voices.yaml; override it to test a subset, either on the make
+# command line (make PIPER_VOICES="en_GB-alan-medium" speak) or via the
+# environment, which also lets the workshop test action pass it through:
+#   workshop run --env PIPER_VOICES="en_GB-alan-medium" silent test
+PIPER_VOICES ?= $(shell yq -r '. as $$root | keys_unsorted[] as $$locale | $$root[$$locale].voices[] | ($$locale | sub("-";"_")) + "-" + .' speech-provider-piper/voices.yaml)
 
 .PHONY: clean clean-snaps build install connect speak test all-snaps connect-orca-spiel \
-	enable-user-daemons \
+	enable-user-daemons upload-speech-provider-piper \
 	$(SNAPS:%=%-snap) \
 	$(SNAPS:%=%-clean) \
 	$(SNAP_NAMES:%=install-%)
@@ -51,6 +55,26 @@ all-snaps: $(SNAPS:%=%-snap)
 # By default, build all snaps. Piper voice packs are built as components
 # alongside speech-provider-piper, so no separate step is needed for them.
 build: all-snaps
+
+# Upload the speech-provider-piper snap to the Snap Store. The set of
+# components to pass via --component is determined automatically from the
+# components section of snapcraft.yaml (which is regenerated whenever
+# voices.yaml changes); each one's .comp file is looked up by name in the
+# output directory where the snap was built.
+upload-speech-provider-piper: speech-provider-piper/snapcraft.yaml
+	@shopt -s nullglob; \
+	snap=("$(SNAP_OUTPUT_DIR)"/speech-provider-piper_*.snap); \
+	[ -e "$$snap" ] || { echo "$@: no speech-provider-piper snap in $(SNAP_OUTPUT_DIR), run: make speech-provider-piper-snap" >&2; exit 1; }; \
+	names=($$(yq -r '.components | keys_unsorted[]' $<)); \
+	[ "$${#names[@]}" -gt 0 ] || { echo "$@: no components declared in $<" >&2; exit 1; }; \
+	args=(); \
+	for name in "$${names[@]}"; do \
+		comp=("$(SNAP_OUTPUT_DIR)"/speech-provider-piper+"$$name"_*.comp); \
+		[ -e "$$comp" ] || { echo "$@: no .comp file for component '$$name' in $(SNAP_OUTPUT_DIR), run: make speech-provider-piper-snap" >&2; exit 1; }; \
+		args+=(--component "$$name=$$comp"); \
+	done; \
+	set -x; \
+	snapcraft upload "$$snap" "$${args[@]}"
 
 # orca-spiel and spiel-it snaps require --devmode for now.
 $(DEVMODE_SNAP_NAMES:%=install-%):

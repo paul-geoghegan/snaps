@@ -63,6 +63,14 @@ workshop run audible test
 
 Run `workshop refresh <name>` after changing the workshop definitions or the SDK's hooks, and `workshop restore <name>` to reset a workshop to its freshly-set-up base state. Inside a workshop shell, the test is also available as `make test`.
 
+### Testing a subset of voices
+
+By default the test speaks every piper voice, one per locale in `speech-provider-piper/voices.yaml`. To test only certain languages (or a single voice), pass a subset via the `PIPER_VOICES` make variable; it also works from outside the workshop, via `workshop run --env`:
+
+```bash
+workshop run --env PIPER_VOICES="en_GB-alan-medium fr_FR-siwis-medium" audible test
+```
+
 ## Architecture
 
 The snap structure closely follows the intended architecture of Spiel services.
