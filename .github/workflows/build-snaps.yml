@@ -62,7 +62,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install --yes yq
-          bash tests/test_generate_snapcraft.sh
+          python3 tests/test_generate_snapcraft.py
           generated_manifest="${RUNNER_TEMP}/speech-provider-piper-snapcraft.yaml"
           speech-provider-piper/generate_snapcraft.sh "$generated_manifest"
           diff -u speech-provider-piper/snapcraft.yaml "$generated_manifest"
