@@ -35,7 +35,13 @@ $ sudo snap install --dangerous ./output/snaps/speech-provider-piper_0.1_amd64.s
 $ sudo snap install --dangerous ./output/snaps/speech-provider-piper+voices-es-mx-claude-high_0.1.comp
 ```
 ### Packaging a new voice
-Adding a new voice involves simply editing the voices.yaml file in the speech-provider-piper directory. speech-provider-piper/snapcraft.yaml is generated from snapcraft.yaml.in and voices.yaml by generate_snapcraft.sh, and is regenerated automatically as part of `make build`/`make speech-provider-piper-snap` whenever either input file changes.
+Adding a new voice involves editing `speech-provider-piper/voices.yaml`. The
+manifest comes from that catalog and `snapcraft.yaml.in`. Install the jq-based
+`yq` (`sudo apt install yq` on Ubuntu), then run
+`./speech-provider-piper/generate_snapcraft.sh` and commit the regenerated
+`speech-provider-piper/snapcraft.yaml`. Invalid input leaves the existing manifest
+unchanged. The build targets also regenerate it when the inputs change, and CI
+checks that the committed manifest is up to date.
 
 ## Testing
 
