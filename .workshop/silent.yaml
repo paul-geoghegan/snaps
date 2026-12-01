@@ -4,10 +4,35 @@ sdks:
   - name: project-spiel-snaps
 
 actions:
+  # Installs built snaps from output/snaps; see tasks/install_snaps.sh.
+  # Enables the user-daemons feature flag the speech providers need, and
+  # installs orca-spiel and spiel-it in devmode. With no arguments every
+  # snap project is installed:
+  #   workshop run silent install
+  #   workshop run silent install speech-provider-piper orca-spiel
+  install: tasks/install_snaps.sh "$@"
+
+  # Speaks test phrases with piper voices, installing each voice's snap
+  # component on demand; see tasks/speak_piper_voices.py. The snaps must
+  # already be installed and connected (the test action does that), and the
+  # components must have been built into output/snaps (make build). With no
+  # arguments every voice in speech-provider-piper/voices.yaml is spoken
+  # (PIPER_VOICES selects the default subset):
+  #   workshop run silent speak
+  #   workshop run silent speak en_GB-alan-medium fr_FR-siwis-medium
+  speak: tasks/speak_piper_voices.py "$@"
+
+  # Speaks a test phrase with the espeak speech provider (installed and
+  # connected like any other provider, via the install action plus
+  # `sudo snap connect orca-spiel:speech-provider-espeak
+  # speech-provider-espeak:speech-provider`):
+  #   workshop run silent speak-espeak
+  speak-espeak: orca-spiel.spiel -p org.espeak.Speech.Provider "Hello, world!"
+
   # End-to-end regression test for the snaps and their slots/plugs; see
-  # tests/test_snap_interfaces.sh. Snaps must already have been built into
+  # tasks/test_snap_interfaces.sh. Snaps must already have been built into
   # output/snaps, e.g. with:
   #   make SNAPS="speech-provider-piper orca-spiel" build
   # Speech plays to a local null-sink PulseAudio inside the workshop, so no
   # host audio hardware or session is needed; this is the workshop CI runs.
-  test: tests/test_snap_interfaces.sh
+  test: tasks/test_snap_interfaces.sh
