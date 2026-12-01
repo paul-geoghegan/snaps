@@ -19,6 +19,8 @@ OTHER_SNAP_NAMES := $(filter-out $(DEVMODE_SNAP_NAMES) $(SPEECH_PROVIDER_NAMES),
 # environment, which also lets the workshop test action pass it through:
 #   workshop run --env PIPER_VOICES="en_GB-alan-medium" silent test
 PIPER_VOICES ?= $(shell yq -r '. as $$root | keys_unsorted[] as $$locale | $$root[$$locale].voices[] | ($$locale | sub("-";"_")) + "-" + .' speech-provider-piper/voices.yaml)
+# Set to 1 by the silent Workshop test to capture and validate null-sink audio.
+PIPER_CAPTURE_AUDIO ?= 0
 
 .PHONY: clean clean-snaps build install connect speak test all-snaps connect-orca-spiel \
 	enable-user-daemons upload-speech-provider-piper \
@@ -123,31 +125,13 @@ connect: $(SPEECH_PROVIDER_NAMES:%=connect-%)
 # Speak each locale's test phrase with every voice defined for that locale in voices.yaml.
 speak-speech-provider-piper: $(PIPER_VOICES:%=speak-speech-provider-piper-voice-%)
 
-# Speak a locale's test phrase with one specific voice (e.g. en_GB-alan-medium),
-# installing the component providing that voice first, if it isn't installed
-# already. Times the command and fails if it exits too quickly (<0.1s) to have
-# actually spoken anything, which indicates a silent failure (e.g. bad voice
-# metadata).
+# Speak a locale's test phrase with one specific voice (e.g. en_GB-alan-medium).
+# Verify the provider receives that voice ID; optionally validate captured audio
+# in the silent Workshop.
 $(PIPER_VOICES:%=speak-speech-provider-piper-voice-%):
-	@voice="$(subst speak-speech-provider-piper-voice-,,$@)"; \
-	comp="voices-$$(printf '%s' "$$voice" | tr '[:upper:]' '[:lower:]' | tr '_' '-')"; \
-	snap components speech-provider-piper 2>/dev/null | grep -q "^speech-provider-piper+$${comp}[[:space:]][[:space:]]*installed" || { \
-		shopt -s nullglob; \
-		comps=("$(SNAP_OUTPUT_DIR)"/speech-provider-piper+$${comp}_*.comp); \
-		sudo snap install --dangerous "$${comps[@]}"; \
-	}; \
-	locale="$${voice%%-*}"; \
-	locale="$${locale/_/-}"; \
-	phrase="$$(yq -r --arg locale "$$locale" '.[$$locale].test_phrase' speech-provider-piper/voices.yaml)"; \
-	start=$$(date +%s.%N); \
-	set -x; \
-	orca-spiel.spiel -v "$${voice}" "$$phrase"; \
-	{ set +x; } 2>/dev/null; \
-	elapsed=$$(echo "$$(date +%s.%N) - $$start" | bc); \
-	if (( $$(echo "$$elapsed < 0.1" | bc -l) )); then \
-		echo "speak-speech-provider-piper-voice-$${voice}: exited after only $${elapsed}s, too fast to have spoken anything" >&2; \
-		exit 1; \
-	fi
+	@python3 tests/piper_speech.py \
+		--voice "$(subst speak-speech-provider-piper-voice-,,$@)" \
+		--snap-output-dir "$(SNAP_OUTPUT_DIR)" $(if $(filter 1,$(PIPER_CAPTURE_AUDIO)),--capture-audio)
 
 speak-speech-provider-espeak:
 	# Speak a test phrase with the espeak speech provider

@@ -11,7 +11,7 @@ set -euo pipefail
 
 # Build/test dependencies
 apt-get update
-apt-get install --yes --no-install-recommends bc make pulseaudio pulseaudio-utils yq
+apt-get install --yes --no-install-recommends dbus-bin make pulseaudio pulseaudio-utils yq
 
 # Set up snapd
 systemctl start snapd.socket

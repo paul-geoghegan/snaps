@@ -45,7 +45,7 @@ checks that the committed manifest is up to date.
 
 ## Testing
 
-End-to-end validation runs inside one of the project's [Canonical Workshops](https://github.com/canonical/workshop) (`.workshop/`): Ubuntu 26.04 LXD containers whose base image -- snapd, the base snaps, and the build tools -- is set up once by the SDK's `setup-base` hook and then reused by Workshop on every test run. Both workshops run the same test (it installs the snaps from `output/snaps`, connects the interfaces, and speaks with every piper voice); they differ only in where the audio goes.
+End-to-end validation runs inside one of the project's [Canonical Workshops](https://github.com/canonical/workshop) (`.workshop/`): Ubuntu 26.04 LXD containers whose base image -- snapd, the base snaps, and the build tools -- is set up once by the SDK's `setup-base` hook and then reused by Workshop on every test run. Both workshops run the same test (it installs the snaps from `output/snaps`, connects the interfaces, and speaks with every Piper voice), verifying the requested voice reaches Piper. The silent workshop also captures the null-sink output and checks that it contains audio; the audible workshop plays through the host without recording it.
 
 ### silent
 
@@ -67,7 +67,7 @@ make SNAPS="speech-provider-piper orca-spiel" build
 workshop run audible test
 ```
 
-Run `workshop refresh <name>` after changing the workshop definitions or the SDK's hooks, and `workshop restore <name>` to reset a workshop to its freshly-set-up base state. Inside a workshop shell, the test is also available as `make test`.
+Run `workshop refresh <name>` after changing the workshop definitions or `.workshop/spiel-snaps/hooks/setup-base` (for example, to install updated test dependencies such as `dbus-bin`), and `workshop restore <name>` to reset a workshop to its freshly-set-up base state. Inside a workshop shell, the test is also available as `make test`.
 
 ### Testing a subset of voices
 
