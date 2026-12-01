@@ -25,7 +25,7 @@ plugs:
 
 apps:
   orca:
-    command: bin/orca-launch
+    command: usr/bin/orca-launch
     environment:
       LD_LIBRARY_PATH: $SNAP/usr/lib/$CRAFT_ARCH_TRIPLET/:$SNAP/usr/lib/$CRAFT_ARCH_TRIPLET/pulseaudio:$LD_LIBRARY_PATH
       PULSE_SERVER: unix:$XDG_RUNTIME_DIR/../pulse/native
@@ -59,12 +59,12 @@ parts:
   orca-launcher:
     plugin: nil
     override-build: |
-      install -d "$CRAFT_PART_INSTALL/bin"
-      cat > "$CRAFT_PART_INSTALL/bin/orca-launch" << 'EOF'
+      install -d "$CRAFT_PART_INSTALL/usr/bin"
+      cat > "$CRAFT_PART_INSTALL/usr/bin/orca-launch" << 'EOF'
       #!/bin/sh
       exec "$SNAP/usr/bin/python3" "$SNAP/usr/bin/orca" "$@"
       EOF
-      chmod 0755 "$CRAFT_PART_INSTALL/bin/orca-launch"
+      chmod 0755 "$CRAFT_PART_INSTALL/usr/bin/orca-launch"
 
   orca:
     plugin: meson

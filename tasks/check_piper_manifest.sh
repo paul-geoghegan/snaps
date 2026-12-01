@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 #
-# Checks that the committed Piper snap manifest is up to date: runs the
-# manifest generator's unit tests, regenerates the manifest from the current
-# voices.yaml, and diffs it against the committed
-# speech-provider-piper/snapcraft.yaml.
+# Checks the Piper speech tests and that the committed snap manifest is up to
+# date with voices.yaml.
 #
 # Runs inside one of the project's Canonical Workshops (see .workshop/),
 # which provide yq:
@@ -17,7 +15,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR/.."
 
-python3 tasks/test_generate_snapcraft.py
+python3 -B tasks/test_generate_snapcraft.py
+python3 -B tasks/test_piper_speech.py
 
 temp_dir="$(mktemp -d)"
 trap 'rm -rf "$temp_dir"' EXIT

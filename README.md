@@ -20,8 +20,7 @@ Build and install spiel-enabled orca and the piper speech provider (which bundle
 make SNAPS="speech-provider-piper orca-spiel" build
 workshop launch audible
 workshop connect audible/spiel-snaps:pulse-native audible/system:pulse-native
-workshop run audible install speech-provider-piper orca-spiel
-workshop run audible speak en_GB-alan-medium fr_FR-siwis-medium
+workshop run --env PIPER_VOICES="en_GB-alan-medium fr_FR-siwis-medium" audible test
 ```
 
 Snap names are the directories containing a `snapcraft.yaml` file; make's build and clean targets, and every workshop action that takes snap names, act on all of them when none are given.
@@ -41,7 +40,11 @@ host: `snapcraft login`).
 
 ## Testing
 
-End-to-end validation runs inside one of the project's [Canonical Workshops](https://github.com/canonical/workshop) (`.workshop/`): Ubuntu 26.04 LXD containers whose base image -- snapd, the base snaps, and the build tools -- is set up once by the SDK's `setup-base` hook and then reused by Workshop on every test run. Both workshops run the same test (it installs the snaps from `output/snaps`, connects the interfaces, and speaks with every piper voice); they differ only in where the audio goes.
+End-to-end validation runs inside one of the project's [Canonical Workshops](https://github.com/canonical/workshop) (`.workshop/`): Ubuntu 26.04 LXD containers whose base image -- snapd, the base snaps, and the build tools -- is set up once by the SDK's `setup-base` hook and then reused by Workshop on every test run. Both workshops run the same test (it installs the snaps from `output/snaps`, connects the interfaces, and speaks with every Piper voice), verifying the requested voice reaches Piper. The silent workshop also captures the null-sink output and checks that it contains audio; the audible workshop plays through the host without recording it.
+
+Each Piper speech command has a five-minute timeout, allowing time for cold
+startup and model loading. A timeout fails the test and stops Spiel, the D-Bus
+monitor, and (in silent mode) the recorder.
 
 ### silent
 
@@ -63,7 +66,7 @@ make SNAPS="speech-provider-piper orca-spiel" build
 workshop run audible test
 ```
 
-Run `workshop refresh <name>` after changing the workshop definitions or the SDK's hooks, and `workshop restore <name>` to reset a workshop to its freshly-set-up base state. Inside a workshop shell, the actions' scripts live in `tasks/`.
+Run `workshop refresh <name>` after changing the workshop definitions or the SDK's hooks (for example, to install `dbus-bin`), and `workshop restore <name>` to reset a workshop to its freshly-set-up base state. Inside a workshop shell, the actions' scripts live in `tasks/`.
 
 ### Speaking voices
 

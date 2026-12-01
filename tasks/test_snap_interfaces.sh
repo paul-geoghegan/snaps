@@ -53,6 +53,10 @@ USER_RUNTIME_DIR=/run/user/$(id -u)
 export XDG_RUNTIME_DIR="$USER_RUNTIME_DIR/snap.orca-spiel"
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$USER_RUNTIME_DIR/bus"
 
+pactl_user() {
+  XDG_RUNTIME_DIR="$USER_RUNTIME_DIR" pactl "$@"
+}
+
 # Wait for snapd, retrying instead of failing the whole test run.
 tries=0
 until snap changes >/dev/null 2>&1; do
@@ -70,20 +74,26 @@ done
 if [ "$HOST_AUDIO" = true ]; then
   # The audible workshop tunnels the host's pulse server in; its socket
   # needs a one-time setup (see the README's Testing section).
-  if ! XDG_RUNTIME_DIR="$USER_RUNTIME_DIR" pactl info >/dev/null 2>&1; then
+  if ! pactl_user info >/dev/null 2>&1; then
     echo "No reachable PulseAudio server at $USER_RUNTIME_DIR/pulse/native" >&2
     echo "(the audible workshop's pulse tunnel isn't set up; see the README's Testing section, or run the test in the silent workshop)" >&2
     exit 1
   fi
-elif ! XDG_RUNTIME_DIR="$USER_RUNTIME_DIR" pactl info >/dev/null 2>&1; then
-  # Start a local PulseAudio daemon with a null sink as the playback
-  # target: no host audio hardware or session is needed, so the test also
-  # works in CI. XDG_RUNTIME_DIR was set to the snap-specific directory
-  # above, so point the daemon back at the user's runtime dir.
-  XDG_RUNTIME_DIR="$USER_RUNTIME_DIR" pulseaudio --daemonize --exit-idle-time=-1 \
-    -n \
-    --load='module-null-sink sink_name=spiel-test sink_properties=device.description="spiel-test"' \
-    --load='module-native-protocol-unix'
+else
+  # Use a local null sink so CI does not need host audio hardware. The Pulse
+  # server may survive a Workshop restart without retaining this sink.
+  if ! pactl_user info >/dev/null 2>&1; then
+    XDG_RUNTIME_DIR="$USER_RUNTIME_DIR" pulseaudio --daemonize --exit-idle-time=-1 \
+      -n \
+      --load='module-null-sink sink_name=spiel-test sink_properties=device.description="spiel-test"' \
+      --load='module-native-protocol-unix'
+  fi
+  if ! pactl_user list short sinks \
+    | awk '$2 == "spiel-test" { found = 1 } END { exit !found }'; then
+    pactl_user load-module module-null-sink \
+      sink_name=spiel-test sink_properties=device.description=spiel-test
+  fi
+  pactl_user set-default-sink spiel-test
 fi
 
 # Uninstall any previous copies of the test snaps: reinstalling a local
@@ -104,6 +114,11 @@ done
 # flag the speech providers need and installs orca-spiel in devmode. Then
 # connect the speech provider to orca (the one connection the speech flow
 # needs), and speak with every piper voice (PIPER_VOICES selects a subset).
+export PIPER_CAPTURE_AUDIO=0
+if [ "$HOST_AUDIO" = false ]; then
+  export PIPER_CAPTURE_AUDIO=1
+fi
+
 tasks/install_snaps.sh speech-provider-piper orca-spiel
 sudo snap connect orca-spiel:speech-provider-piper speech-provider-piper:speech-provider
 tasks/speak_piper_voices.py
