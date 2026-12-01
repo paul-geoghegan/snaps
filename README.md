@@ -47,6 +47,10 @@ checks that the committed manifest is up to date.
 
 End-to-end validation runs inside one of the project's [Canonical Workshops](https://github.com/canonical/workshop) (`.workshop/`): Ubuntu 26.04 LXD containers whose base image -- snapd, the base snaps, and the build tools -- is set up once by the SDK's `setup-base` hook and then reused by Workshop on every test run. Both workshops run the same test (it installs the snaps from `output/snaps`, connects the interfaces, and speaks with every Piper voice), verifying the requested voice reaches Piper. The silent workshop also captures the null-sink output and checks that it contains audio; the audible workshop plays through the host without recording it.
 
+Each Piper speech command has a five-minute timeout, allowing time for cold
+startup and model loading. A timeout fails the test and stops Spiel, the D-Bus
+monitor, and (in silent mode) the recorder.
+
 ### silent
 
 Plays to a local PulseAudio null sink inside the workshop, so no host audio hardware or session is required. This is the workshop CI runs:

@@ -21,11 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 VOICE_CATALOG = ROOT / "speech-provider-piper" / "voices.yaml"
 PIPER_PROVIDER = "ai.piper.Speech.Provider"
 DBUS_INTERFACE = "org.freedesktop.Speech.Provider"
-DBUS_MATCH = (
-    "type='method_call',"
-    f"interface='{DBUS_INTERFACE}',"
-    "member='Synthesize'"
-)
+DBUS_MATCH = f"type='method_call',interface='{DBUS_INTERFACE}',member='Synthesize'"
 SYNTHESIS_HEADER = re.compile(
     rf"^method call .*-> destination=(\S+).*"
     rf"interface={re.escape(DBUS_INTERFACE)}; member=Synthesize$",
@@ -37,6 +33,7 @@ MIN_AUDIO_RMS = 50
 MIN_ACTIVE_DURATION_SECONDS = 0.1
 MONITOR_START_TIMEOUT_SECONDS = 5
 RECORDER_START_TIMEOUT_SECONDS = 5
+SPEECH_TIMEOUT_SECONDS = 300
 CAPTURE_DRAIN_SECONDS = 0.2
 
 
@@ -136,10 +133,14 @@ def run_checked(
     return result.stdout or ""
 
 
-def run_pactl(arguments: list[str], failure_message: str) -> str:
+def pulse_environment() -> dict[str, str]:
     env = os.environ.copy()
     env["XDG_RUNTIME_DIR"] = f"/run/user/{os.getuid()}"
-    return run_checked(["pactl", *arguments], failure_message, env)
+    return env
+
+
+def run_pactl(arguments: list[str], failure_message: str) -> str:
+    return run_checked(["pactl", *arguments], failure_message, env=pulse_environment())
 
 
 def ensure_voice_component(voice: str, snap_output_dir: Path) -> None:
@@ -243,9 +244,7 @@ def get_service_owner(provider: str) -> str:
     return parse_service_owner(output)
 
 
-def stop_process(
-    process: subprocess.Popen[str], stop_signal: int
-) -> tuple[str, str]:
+def stop_process(process: subprocess.Popen[str], stop_signal: int) -> tuple[str, str]:
     if process.poll() is None:
         try:
             process.send_signal(stop_signal)
@@ -316,8 +315,6 @@ def start_audio_recorder(recording_path: Path) -> subprocess.Popen[str]:
         raise SpeechCheckError("silent Workshop null-sink monitor is unavailable")
 
     recorder_name = f"piper-speech-recorder-{os.getpid()}-{time.monotonic_ns()}"
-    recorder_env = os.environ.copy()
-    recorder_env["XDG_RUNTIME_DIR"] = f"/run/user/{os.getuid()}"
     recorder = subprocess.Popen(
         [
             "parecord",
@@ -328,7 +325,7 @@ def start_audio_recorder(recording_path: Path) -> subprocess.Popen[str]:
             "--channels=2",
             str(recording_path),
         ],
-        env=recorder_env,
+        env=pulse_environment(),
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
         text=True,
@@ -373,9 +370,13 @@ def recorder_stream_is_ready(
             output,
             re.MULTILINE,
         )
-        if source and name and source.group(1) == source_id:
-            if name.group(1) == recorder_name:
-                return True
+        if (
+            source
+            and name
+            and source.group(1) == source_id
+            and name.group(1) == recorder_name
+        ):
+            return True
     return False
 
 
@@ -408,7 +409,7 @@ def run_monitored_speech(
             text=True,
         )
         try:
-            stdout, stderr = command_process.communicate()
+            stdout, stderr = command_process.communicate(timeout=SPEECH_TIMEOUT_SECONDS)
         except BaseException:
             stop_process(command_process, signal.SIGTERM)
             raise
@@ -421,6 +422,10 @@ def run_monitored_speech(
         if capture_audio:
             # Let PulseAudio flush the final queued samples into the monitor.
             time.sleep(CAPTURE_DRAIN_SECONDS)
+    except subprocess.TimeoutExpired as error:
+        raise SpeechCheckError(
+            f"Spiel timed out after {error.timeout} seconds"
+        ) from error
     finally:
         if recorder is not None:
             recorder_was_running = recorder.poll() is None
@@ -456,8 +461,7 @@ def run_monitored_speech(
         raise SpeechCheckError("Spiel did not run")
     if speech_result.returncode != 0:
         raise SpeechCheckError(
-            f"Spiel failed for {voice}: "
-            f"{speech_result.stderr or speech_result.stdout}"
+            f"Spiel failed for {voice}: {speech_result.stderr or speech_result.stdout}"
         )
     return monitor_output
 
@@ -493,9 +497,7 @@ def main() -> int:
     parser.add_argument("--snap-output-dir", type=Path, default=ROOT / "output/snaps")
     args = parser.parse_args()
 
-    previous_sigterm_handler = signal.signal(
-        signal.SIGTERM, handle_sigterm
-    )
+    previous_sigterm_handler = signal.signal(signal.SIGTERM, handle_sigterm)
     try:
         try:
             stats = verify_voice(args.voice, args.capture_audio, args.snap_output_dir)

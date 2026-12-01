@@ -85,9 +85,7 @@ class PiperSpeechTests(unittest.TestCase):
             validate_synthesis_calls(calls, ":1.6", "no-such-voice")
 
     def test_parse_multiple_synthesis_requests(self) -> None:
-        request = synthesis_request(
-            ":1.6", "Hello.", "en_GB-alan-medium", ""
-        )
+        request = synthesis_request(":1.6", "Hello.", "en_GB-alan-medium", "")
 
         calls = parse_synthesis_calls(request + request)
 
@@ -115,9 +113,7 @@ class PiperSpeechTests(unittest.TestCase):
 
     def test_phrase_with_escaped_quote_keeps_voice_argument_position(self) -> None:
         calls = parse_synthesis_calls(
-            synthesis_request(
-                ":1.6", 'Say \\"hello\\".', "en_GB-alan-medium", ""
-            )
+            synthesis_request(":1.6", 'Say \\"hello\\".', "en_GB-alan-medium", "")
         )
 
         self.assertEqual(calls[0].voice, "en_GB-alan-medium")
@@ -126,39 +122,32 @@ class PiperSpeechTests(unittest.TestCase):
         source_output = (
             "Source Output #17\n"
             "    Source: 42\n"
-            '    Properties:\n'
+            "    Properties:\n"
             '        application.name = "piper-speech-recorder-1250"\n'
         )
         recorder_name = "piper-speech-recorder-1250"
 
-        self.assertTrue(
-            recorder_stream_is_ready(source_output, "42", recorder_name)
-        )
+        self.assertTrue(recorder_stream_is_ready(source_output, "42", recorder_name))
         self.assertFalse(
-            recorder_stream_is_ready(
-                source_output, "42", "piper-speech-recorder-1251"
-            )
+            recorder_stream_is_ready(source_output, "42", "piper-speech-recorder-1251")
         )
-        self.assertFalse(
-            recorder_stream_is_ready(source_output, "43", recorder_name)
-        )
+        self.assertFalse(recorder_stream_is_ready(source_output, "43", recorder_name))
 
     def test_monitored_speech_stops_children_when_interrupted(self) -> None:
         monitor = Mock()
         recorder = Mock()
         command = Mock()
         command.communicate.side_effect = SystemExit(143)
-        with patch(
-            "piper_speech.start_dbus_monitor", return_value=(monitor, "ready")
-        ), patch("piper_speech.start_audio_recorder", return_value=recorder), patch(
-            "piper_speech.subprocess.Popen", return_value=command
-        ), patch(
-            "piper_speech.stop_process", return_value=("", "")
-        ) as stop_process:
-            with self.assertRaises(SystemExit):
-                run_monitored_speech(
-                    "en_GB-alan-medium", "Hello.", True, Path("speech.wav")
-                )
+        with (
+            patch("piper_speech.start_dbus_monitor", return_value=(monitor, "ready")),
+            patch("piper_speech.start_audio_recorder", return_value=recorder),
+            patch("piper_speech.subprocess.Popen", return_value=command),
+            patch("piper_speech.stop_process", return_value=("", "")) as stop_process,
+            self.assertRaises(SystemExit),
+        ):
+            run_monitored_speech(
+                "en_GB-alan-medium", "Hello.", True, Path("speech.wav")
+            )
 
         self.assertEqual(
             [call.args[0] for call in stop_process.call_args_list],
@@ -169,32 +158,70 @@ class PiperSpeechTests(unittest.TestCase):
             [signal.SIGTERM, signal.SIGINT, signal.SIGTERM],
         )
 
+    def test_monitored_speech_times_out_and_reaps_children(self) -> None:
+        with contextlib.ExitStack() as cleanup:
+
+            def waiting_process(seconds: int) -> subprocess.Popen[str]:
+                process = cleanup.enter_context(
+                    subprocess.Popen(
+                        [sys.executable, "-c", f"import time; time.sleep({seconds})"],
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                    )
+                )
+                cleanup.callback(process.kill)
+                return process
+
+            monitor = waiting_process(60)
+            recorder = waiting_process(60)
+            command = waiting_process(2)
+            with (
+                patch("piper_speech.start_dbus_monitor", return_value=(monitor, "")),
+                patch("piper_speech.start_audio_recorder", return_value=recorder),
+                patch("piper_speech.subprocess.Popen", return_value=command),
+                patch("piper_speech.SPEECH_TIMEOUT_SECONDS", 0.1),
+                self.assertRaisesRegex(SpeechCheckError, "Spiel timed out"),
+            ):
+                run_monitored_speech(
+                    "en_GB-alan-medium", "Hello.", True, Path("speech.wav")
+                )
+
+            for process in (command, recorder, monitor):
+                self.assertIsNotNone(process.returncode)
+            self.assertNotEqual(command.returncode, 0)
+
     def test_dbus_monitor_stops_when_startup_is_interrupted(self) -> None:
         monitor = Mock()
         monitor.stdout = Mock()
         monitor.poll.return_value = None
         monitor.communicate.return_value = ("", "")
-        with patch("piper_speech.subprocess.Popen", return_value=monitor), patch(
-            "piper_speech.select.select", side_effect=KeyboardInterrupt
-        ), patch("piper_speech.stop_process", return_value=("", "")) as stop_process:
-            with self.assertRaises(KeyboardInterrupt):
-                start_dbus_monitor()
+        with (
+            patch("piper_speech.subprocess.Popen", return_value=monitor),
+            patch("piper_speech.select.select", side_effect=KeyboardInterrupt),
+            patch("piper_speech.stop_process", return_value=("", "")) as stop_process,
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            start_dbus_monitor()
 
         stop_process.assert_called_once_with(monitor, signal.SIGTERM)
 
     def test_audio_recorder_stops_when_startup_is_interrupted(self) -> None:
         recorder = Mock()
         recorder.poll.return_value = None
-        with patch("piper_speech.run_pactl", side_effect=[
-            "12 spiel-test.monitor module-null-sink.c RUNNING",
-            KeyboardInterrupt(),
-        ]), patch(
-            "piper_speech.subprocess.Popen", return_value=recorder
-        ), patch(
-            "piper_speech.stop_process", return_value=("", "")
-        ) as stop_process:
-            with self.assertRaises(KeyboardInterrupt):
-                start_audio_recorder(Path("speech.wav"))
+        with (
+            patch(
+                "piper_speech.run_pactl",
+                side_effect=[
+                    "12 spiel-test.monitor module-null-sink.c RUNNING",
+                    KeyboardInterrupt(),
+                ],
+            ),
+            patch("piper_speech.subprocess.Popen", return_value=recorder),
+            patch("piper_speech.stop_process", return_value=("", "")) as stop_process,
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            start_audio_recorder(Path("speech.wav"))
 
         stop_process.assert_called_once_with(recorder, signal.SIGINT)
 
@@ -205,33 +232,39 @@ class PiperSpeechTests(unittest.TestCase):
             handler = signal.getsignal(signal.SIGTERM)
             handler(signal.SIGTERM, None)
 
-        with patch(
-            "piper_speech.verify_voice", side_effect=terminate_during_verification
-        ), patch(
-            "sys.argv", ["piper_speech.py", "--voice", "en_GB-alan-medium"]
+        with (
+            patch(
+                "piper_speech.verify_voice", side_effect=terminate_during_verification
+            ),
+            patch("sys.argv", ["piper_speech.py", "--voice", "en_GB-alan-medium"]),
+            self.assertRaises(SystemExit) as exit_error,
         ):
-            with self.assertRaises(SystemExit) as exit_error:
-                main()
+            main()
 
         self.assertEqual(exit_error.exception.code, 128 + signal.SIGTERM)
         self.assertIs(signal.getsignal(signal.SIGTERM), old_handler)
 
     def test_reject_empty_or_null_test_phrase(self) -> None:
         for phrase in ("", "null\n"):
-            with self.subTest(phrase=phrase), patch(
-                "piper_speech.subprocess.run",
-                return_value=subprocess.CompletedProcess(
-                    args=["yq"], returncode=0, stdout=phrase, stderr=""
+            with (
+                self.subTest(phrase=phrase),
+                patch(
+                    "piper_speech.subprocess.run",
+                    return_value=subprocess.CompletedProcess(
+                        args=["yq"], returncode=0, stdout=phrase, stderr=""
+                    ),
                 ),
+                self.assertRaisesRegex(SpeechCheckError, "empty test phrase"),
             ):
-                with self.assertRaisesRegex(SpeechCheckError, "empty test phrase"):
-                    phrase_for_voice("en_GB-alan-medium")
+                phrase_for_voice("en_GB-alan-medium")
 
     def test_audio_file_errors_are_reported_without_traceback(self) -> None:
         for error in (OSError("missing audio"), wave.Error("invalid audio")):
-            with self.subTest(error=error), patch(
-                "piper_speech.verify_voice", side_effect=error
-            ), patch("sys.argv", ["piper_speech.py", "--voice", "en_GB-alan-medium"]):
+            with (
+                self.subTest(error=error),
+                patch("piper_speech.verify_voice", side_effect=error),
+                patch("sys.argv", ["piper_speech.py", "--voice", "en_GB-alan-medium"]),
+            ):
                 stderr = io.StringIO()
                 with contextlib.redirect_stderr(stderr):
                     self.assertEqual(main(), 1)
