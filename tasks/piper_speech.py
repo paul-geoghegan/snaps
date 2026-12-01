@@ -490,6 +490,27 @@ def handle_sigterm(signum: int, _frame: object) -> None:
     raise SystemExit(128 + signum)
 
 
+def run_voice_check(voice: str, capture_audio: bool, snap_output_dir: Path) -> int:
+    previous_sigterm_handler = signal.signal(signal.SIGTERM, handle_sigterm)
+    try:
+        try:
+            stats = verify_voice(voice, capture_audio, snap_output_dir)
+        except (SpeechCheckError, OSError, EOFError, wave.Error) as error:
+            print(f"{voice}: {error}", file=sys.stderr)
+            return 1
+    finally:
+        signal.signal(signal.SIGTERM, previous_sigterm_handler)
+
+    if stats is not None:
+        print(
+            f"{voice}: verified Piper request and audio "
+            f"(RMS {stats.rms:.2f}, peak {stats.peak})"
+        )
+    else:
+        print(f"{voice}: verified Piper request")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--voice", required=True)
@@ -497,24 +518,7 @@ def main() -> int:
     parser.add_argument("--snap-output-dir", type=Path, default=ROOT / "output/snaps")
     args = parser.parse_args()
 
-    previous_sigterm_handler = signal.signal(signal.SIGTERM, handle_sigterm)
-    try:
-        try:
-            stats = verify_voice(args.voice, args.capture_audio, args.snap_output_dir)
-        except (SpeechCheckError, OSError, EOFError, wave.Error) as error:
-            print(f"{args.voice}: {error}", file=sys.stderr)
-            return 1
-    finally:
-        signal.signal(signal.SIGTERM, previous_sigterm_handler)
-
-    if stats is not None:
-        print(
-            f"{args.voice}: verified Piper request and audio "
-            f"(RMS {stats.rms:.2f}, peak {stats.peak})"
-        )
-    else:
-        print(f"{args.voice}: verified Piper request")
-    return 0
+    return run_voice_check(args.voice, args.capture_audio, args.snap_output_dir)
 
 
 if __name__ == "__main__":

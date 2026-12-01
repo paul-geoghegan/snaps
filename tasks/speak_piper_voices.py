@@ -20,13 +20,11 @@
 
 import os
 import shlex
-import signal
 import sys
-import wave
 from pathlib import Path
 
 import yaml
-from piper_speech import SpeechCheckError, handle_sigterm, verify_voice
+from piper_speech import run_voice_check
 
 VOICES_YAML = os.path.join("speech-provider-piper", "voices.yaml")
 
@@ -56,24 +54,10 @@ def main(argv):
             )
             return 1
 
-    previous_sigterm_handler = signal.signal(signal.SIGTERM, handle_sigterm)
-    try:
-        for voice in requested:
-            try:
-                stats = verify_voice(voice, capture_audio, snap_output_dir)
-            except (SpeechCheckError, OSError, EOFError, wave.Error) as error:
-                print(f"{voice}: {error}", file=sys.stderr)
-                return 1
-
-            if stats is not None:
-                print(
-                    f"{voice}: verified Piper request and audio "
-                    f"(RMS {stats.rms:.2f}, peak {stats.peak})"
-                )
-            else:
-                print(f"{voice}: verified Piper request")
-    finally:
-        signal.signal(signal.SIGTERM, previous_sigterm_handler)
+    for voice in requested:
+        status = run_voice_check(voice, capture_audio, snap_output_dir)
+        if status:
+            return status
 
     return 0
 

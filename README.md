@@ -20,8 +20,7 @@ Build and install spiel-enabled orca and the piper speech provider (which bundle
 make SNAPS="speech-provider-piper orca-spiel" build
 workshop launch audible
 workshop connect audible/spiel-snaps:pulse-native audible/system:pulse-native
-workshop run audible install speech-provider-piper orca-spiel
-workshop run audible speak en_GB-alan-medium fr_FR-siwis-medium
+workshop run --env PIPER_VOICES="en_GB-alan-medium fr_FR-siwis-medium" audible test
 ```
 
 Snap names are the directories containing a `snapcraft.yaml` file; make's build and clean targets, and every workshop action that takes snap names, act on all of them when none are given.
