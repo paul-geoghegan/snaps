@@ -25,10 +25,20 @@ ESPEAK_PROVIDER = "org.espeak.Speech.Provider"
 DBUS_INTERFACE = "org.freedesktop.Speech.Provider"
 DBUS_MATCH = f"type='method_call',interface='{DBUS_INTERFACE}',member='Synthesize'"
 SYNTHESIS_HEADER = re.compile(
-    rf"^method call .*-> destination=(\S+).*"
+    rf"^method call .*?sender=(\S+) -> destination=(\S+).*?\bserial=(\d+)\b.*"
     rf"interface={re.escape(DBUS_INTERFACE)}; member=Synthesize$",
     re.MULTILINE,
 )
+REPLY_HEADER = re.compile(
+    r"^method (return|error) .*?sender=(\S+) -> destination=(\S+).*?"
+    r"\breply_serial=(\d+)\b.*$",
+    re.MULTILINE,
+)
+DBUS_MESSAGE_START = re.compile(
+    r"^(?:method call|method return|method error|signal)\b",
+    re.MULTILINE,
+)
+ERROR_NAME = re.compile(r"\berror_name=(\S+)")
 STRING_ARGUMENT = re.compile(r'^\s+string "((?:[^"\\]|\\.)*)"\s*$', re.MULTILINE)
 SERVICE_OWNER = re.compile(r'^\s+string "(:\d+\.\d+)"\s*$', re.MULTILINE)
 MIN_AUDIO_RMS = 50
@@ -46,9 +56,19 @@ class SpeechCheckError(RuntimeError):
 
 
 @dataclass(frozen=True)
+class SynthesisReply:
+    sender: str
+    destination: str
+    error: str | None
+
+
+@dataclass(frozen=True)
 class SynthesisCall:
     destination: str
     voice: str
+    sender: str
+    serial: int
+    reply: SynthesisReply | None
 
 
 @dataclass(frozen=True)
@@ -60,15 +80,23 @@ class AudioStats:
 
 
 def parse_synthesis_calls(output: str) -> list[SynthesisCall]:
+    replies: dict[tuple[int, str], SynthesisReply] = {}
+    for reply in REPLY_HEADER.finditer(output):
+        error = ERROR_NAME.search(reply.group(0)) if reply.group(1) == "error" else None
+        reply_error = None
+        if reply.group(1) == "error":
+            reply_error = error.group(1) if error else "unknown D-Bus error"
+        replies[(int(reply.group(4)), reply.group(3))] = SynthesisReply(
+            sender=reply.group(2),
+            destination=reply.group(3),
+            error=reply_error,
+        )
+
     calls: list[SynthesisCall] = []
     for header in SYNTHESIS_HEADER.finditer(output):
-        following_message = re.search(
-            r"^(?:method call|method return|signal)\b",
-            output[header.end() :],
-            re.MULTILINE,
-        )
+        following_message = DBUS_MESSAGE_START.search(output, header.end())
         end = (
-            header.end() + following_message.start()
+            following_message.start()
             if following_message
             else len(output)
         )
@@ -77,7 +105,15 @@ def parse_synthesis_calls(output: str) -> list[SynthesisCall]:
             raise SpeechCheckError(
                 "Synthesize request did not include a voice ID"
             )
-        calls.append(SynthesisCall(destination=header.group(1), voice=arguments[1]))
+        calls.append(
+            SynthesisCall(
+                destination=header.group(2),
+                voice=arguments[1],
+                sender=header.group(1),
+                serial=int(header.group(3)),
+                reply=replies.get((int(header.group(3)), header.group(1))),
+            )
+        )
 
     if not calls:
         raise SpeechCheckError(
@@ -113,6 +149,18 @@ def validate_synthesis_calls(
         raise SpeechCheckError("no Synthesize requests were observed")
     for call in calls:
         validate_synthesis_call(call, expected_owner, requested_voice)
+        if (
+            call.reply is None
+            or call.reply.sender != call.destination
+            or call.reply.destination != call.sender
+        ):
+            raise SpeechCheckError(
+                f"Synthesize request {call.serial} received no matching reply"
+            )
+        if call.reply.error:
+            raise SpeechCheckError(
+                f"Synthesize failed for {requested_voice}: {call.reply.error}"
+            )
 
 
 def component_name_for_voice(voice: str) -> str:
@@ -262,9 +310,15 @@ def stop_process(process: subprocess.Popen[str], stop_signal: int) -> tuple[str,
     return stdout or "", stderr or ""
 
 
-def start_dbus_monitor() -> tuple[subprocess.Popen[str], str]:
+def start_dbus_monitor(provider_owner: str) -> tuple[subprocess.Popen[str], str]:
     monitor = subprocess.Popen(
-        ["dbus-monitor", "--session", DBUS_MATCH],
+        [
+            "dbus-monitor",
+            "--session",
+            DBUS_MATCH,
+            f"type='method_return',sender='{provider_owner}'",
+            f"type='error',sender='{provider_owner}'",
+        ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -389,6 +443,7 @@ def run_monitored_speech(
     phrase: str,
     capture_audio: bool,
     recording_path: Path,
+    provider_owner: str,
     provider: str = PIPER_PROVIDER,
 ) -> str:
     monitor: subprocess.Popen[str] | None = None
@@ -398,7 +453,7 @@ def run_monitored_speech(
     monitor_error = None
     speech_result = None
     try:
-        monitor, monitor_output = start_dbus_monitor()
+        monitor, monitor_output = start_dbus_monitor(provider_owner)
         if capture_audio:
             recorder = start_audio_recorder(recording_path)
 
@@ -492,11 +547,12 @@ def verify_speech(
 ) -> AudioStats | None:
     with tempfile.TemporaryDirectory() as directory:
         recording_path = Path(directory) / "speech.wav"
+        owner = get_service_owner(provider)
         monitor_output = run_monitored_speech(
-            voice, phrase, capture_audio, recording_path, provider
+            voice, phrase, capture_audio, recording_path, owner, provider
         )
         calls = parse_synthesis_calls(monitor_output)
-        validate_synthesis_calls(calls, get_service_owner(provider), voice)
+        validate_synthesis_calls(calls, owner, voice)
 
         if not capture_audio:
             return None

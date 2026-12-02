@@ -17,7 +17,7 @@
 # Assumes that the orca-spiel, speech-provider-piper (with its voice
 # components), and speech-provider-espeak snaps have been built and are
 # available in the output/snaps directory, e.g. via:
-#   tasks/build_snaps.sh speech-provider-piper speech-provider-espeak orca-spiel
+#   make SNAPS="speech-provider-piper speech-provider-espeak orca-spiel" build
 #
 # 1. Make sure snapd is up; it is socket-activated and may still be
 #    starting right after the workshop itself has (re)started.
@@ -93,8 +93,9 @@ else
     pactl_user load-module module-null-sink \
       sink_name=spiel-test sink_properties=device.description=spiel-test
   fi
-  pactl_user set-default-sink spiel-test
 fi
+
+SNAP_NAMES=(speech-provider-piper speech-provider-espeak orca-spiel)
 
 # Uninstall any previous copies of the test snaps: reinstalling a local
 # component with unchanged content over its existing revision fails in
@@ -103,7 +104,7 @@ fi
 # stale profiles on reinstall, so clear them out too and give every run
 # the same fresh-install state that the old test got by restoring the
 # container snapshot.
-for snap_name in orca-spiel speech-provider-piper speech-provider-espeak; do
+for snap_name in "${SNAP_NAMES[@]}"; do
   sudo snap remove --purge "$snap_name" 2>/dev/null || true
   sudo find /var/lib/snapd/seccomp/bpf -maxdepth 1 -type f \
     \( -name "snap.$snap_name.*" -o -name "snap.$snap_name+*" \) \
@@ -121,7 +122,7 @@ if [ "$HOST_AUDIO" = false ]; then
   export ESPEAK_CAPTURE_AUDIO=1
 fi
 
-tasks/install_snaps.sh speech-provider-piper speech-provider-espeak orca-spiel
+tasks/install_snaps.sh "${SNAP_NAMES[@]}"
 sudo snap connect orca-spiel:speech-provider-piper speech-provider-piper:speech-provider
 sudo snap connect orca-spiel:speech-provider-espeak speech-provider-espeak:speech-provider
 tasks/speak_piper_voices.py

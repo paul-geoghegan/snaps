@@ -35,18 +35,46 @@ from speak_piper_voices import main as speak_voices_main
 from speak_espeak import main as speak_espeak_main
 
 
-def synthesis_request(destination: str, *arguments: str) -> str:
+def synthesis_request(
+    destination: str, *arguments: str, sender: str = ":1.21", serial: int = 13
+) -> str:
     header = (
-        "method call time=1.23 sender=:1.21 -> "
-        f"destination={destination} serial=13 path=/ai/piper/Speech/Provider; "
+        f"method call time=1.23 sender={sender} -> "
+        f"destination={destination} serial={serial} path=/ai/piper/Speech/Provider; "
         "interface=org.freedesktop.Speech.Provider; member=Synthesize\n"
     )
     return header + "".join(f'   string "{argument}"\n' for argument in arguments)
 
 
+def synthesis_reply(
+    reply_serial: int,
+    error_name: str | None = None,
+    sender: str = ":1.6",
+    destination: str = ":1.21",
+) -> str:
+    if error_name:
+        return (
+            f"method error time=1.24 sender={sender} -> destination={destination} "
+            f"serial=14 reply_serial={reply_serial} error_name={error_name}\n"
+        )
+    return (
+        f"method return time=1.24 sender={sender} -> destination={destination} "
+        f"serial=14 reply_serial={reply_serial}\n"
+    )
+
+
+def synthesis_exchange(
+    destination: str, *arguments: str, serial: int = 13
+) -> str:
+    return synthesis_request(destination, *arguments, serial=serial) + synthesis_reply(
+        serial,
+        sender=destination,
+    )
+
+
 class PiperSpeechTests(unittest.TestCase):
     def test_parse_synthesis_request(self) -> None:
-        output = synthesis_request(
+        output = synthesis_exchange(
             ":1.6",
             "The quick brown fox jumps over the lazy dog.",
             "en_GB-alan-medium",
@@ -58,6 +86,33 @@ class PiperSpeechTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0].destination, ":1.6")
         self.assertEqual(calls[0].voice, "en_GB-alan-medium")
+
+    def test_reject_synthesis_method_error(self) -> None:
+        output = synthesis_request(":1.6", "Hello.", "Alex", "") + synthesis_reply(
+            13, "org.freedesktop.Speech.Provider.Error"
+        )
+        calls = parse_synthesis_calls(output)
+
+        with self.assertRaisesRegex(SpeechCheckError, "Synthesize failed"):
+            validate_synthesis_calls(calls, ":1.6", "Alex")
+
+    def test_reject_unmatched_synthesis_reply(self) -> None:
+        output = synthesis_request(":1.6", "Hello.", "Alex", "") + synthesis_reply(
+            99
+        )
+        calls = parse_synthesis_calls(output)
+
+        with self.assertRaisesRegex(SpeechCheckError, "no matching reply"):
+            validate_synthesis_calls(calls, ":1.6", "Alex")
+
+    def test_reject_synthesis_reply_for_another_caller(self) -> None:
+        output = synthesis_request(":1.6", "Hello.", "Alex", "") + synthesis_reply(
+            13, destination=":1.22"
+        )
+        calls = parse_synthesis_calls(output)
+
+        with self.assertRaisesRegex(SpeechCheckError, "no matching reply"):
+            validate_synthesis_calls(calls, ":1.6", "Alex")
 
     def test_parse_service_owner(self) -> None:
         output = (
@@ -76,7 +131,7 @@ class PiperSpeechTests(unittest.TestCase):
 
     def test_reject_synthesis_sent_to_another_provider(self) -> None:
         calls = parse_synthesis_calls(
-            synthesis_request(":1.7", "Hello.", "en_GB-alan-medium", "")
+            synthesis_exchange(":1.7", "Hello.", "en_GB-alan-medium", "")
         )
 
         with self.assertRaisesRegex(SpeechCheckError, "unexpected provider"):
@@ -84,24 +139,29 @@ class PiperSpeechTests(unittest.TestCase):
 
     def test_reject_fallback_to_a_different_voice(self) -> None:
         calls = parse_synthesis_calls(
-            synthesis_request(":1.6", "Hello.", "en_GB-alan-medium", "")
+            synthesis_exchange(":1.6", "Hello.", "en_GB-alan-medium", "")
         )
 
         with self.assertRaisesRegex(SpeechCheckError, "requested no-such-voice"):
             validate_synthesis_calls(calls, ":1.6", "no-such-voice")
 
     def test_parse_multiple_synthesis_requests(self) -> None:
-        request = synthesis_request(":1.6", "Hello.", "en_GB-alan-medium", "")
+        request = synthesis_exchange(":1.6", "Hello.", "en_GB-alan-medium", "")
+        second_request = synthesis_exchange(
+            ":1.6", "Hello.", "en_GB-alan-medium", "", serial=14
+        )
 
-        calls = parse_synthesis_calls(request + request)
+        calls = parse_synthesis_calls(request + second_request)
 
         self.assertEqual(len(calls), 2)
         validate_synthesis_calls(calls, ":1.6", "en_GB-alan-medium")
 
     def test_reject_mismatch_in_any_synthesis_request(self) -> None:
         calls = parse_synthesis_calls(
-            synthesis_request(":1.6", "Hello.", "en_GB-alan-medium", "")
-            + synthesis_request(":1.6", "Hello.", "other-voice", "")
+            synthesis_exchange(":1.6", "Hello.", "en_GB-alan-medium", "")
+            + synthesis_exchange(
+                ":1.6", "Hello.", "other-voice", "", serial=14
+            )
         )
 
         with self.assertRaisesRegex(SpeechCheckError, "provider received other-voice"):
@@ -119,7 +179,9 @@ class PiperSpeechTests(unittest.TestCase):
 
     def test_phrase_with_escaped_quote_keeps_voice_argument_position(self) -> None:
         calls = parse_synthesis_calls(
-            synthesis_request(":1.6", 'Say \\"hello\\".', "en_GB-alan-medium", "")
+            synthesis_exchange(
+                ":1.6", 'Say \\"hello\\".', "en_GB-alan-medium", ""
+            )
         )
 
         self.assertEqual(calls[0].voice, "en_GB-alan-medium")
@@ -156,6 +218,7 @@ class PiperSpeechTests(unittest.TestCase):
                 "Hello, world!",
                 False,
                 Path("speech.wav"),
+                provider_owner=":1.6",
                 provider=ESPEAK_PROVIDER,
             )
 
@@ -186,13 +249,14 @@ class PiperSpeechTests(unittest.TestCase):
                 "Hello, world!",
                 True,
                 Path("speech.wav"),
+                provider_owner=":1.6",
                 provider=ESPEAK_PROVIDER,
             )
 
         self.assertEqual(popen.call_args.kwargs["env"]["PULSE_SINK"], "spiel-test")
 
     def test_verify_speech_checks_the_selected_provider_and_voice(self) -> None:
-        output = synthesis_request(":1.6", "Hello, world!", "Alex", "")
+        output = synthesis_exchange(":1.6", "Hello, world!", "Alex", "")
         with (
             patch(
                 "speech_check.run_monitored_speech", return_value=output
@@ -204,7 +268,8 @@ class PiperSpeechTests(unittest.TestCase):
         self.assertIsNone(stats)
         call_args = monitored_speech.call_args.args
         self.assertEqual(call_args[:3], ("Alex", "Hello, world!", False))
-        self.assertEqual(call_args[4], ESPEAK_PROVIDER)
+        self.assertEqual(call_args[4], ":1.6")
+        self.assertEqual(call_args[5], ESPEAK_PROVIDER)
         owner.assert_called_once_with(ESPEAK_PROVIDER)
 
     def test_espeak_action_uses_default_voice_and_optional_audio_capture(self) -> None:
@@ -260,7 +325,11 @@ class PiperSpeechTests(unittest.TestCase):
             self.assertRaises(SystemExit),
         ):
             run_monitored_speech(
-                "en_GB-alan-medium", "Hello.", True, Path("speech.wav")
+                "en_GB-alan-medium",
+                "Hello.",
+                True,
+                Path("speech.wav"),
+                provider_owner=":1.6",
             )
 
         self.assertEqual(
@@ -298,7 +367,11 @@ class PiperSpeechTests(unittest.TestCase):
                 self.assertRaisesRegex(SpeechCheckError, "Spiel timed out"),
             ):
                 run_monitored_speech(
-                    "en_GB-alan-medium", "Hello.", True, Path("speech.wav")
+                    "en_GB-alan-medium",
+                    "Hello.",
+                    True,
+                    Path("speech.wav"),
+                    provider_owner=":1.6",
                 )
 
             for process in (command, recorder, monitor):
@@ -316,7 +389,7 @@ class PiperSpeechTests(unittest.TestCase):
             patch("speech_check.stop_process", return_value=("", "")) as stop_process,
             self.assertRaises(KeyboardInterrupt),
         ):
-            start_dbus_monitor()
+            start_dbus_monitor(":1.6")
 
         stop_process.assert_called_once_with(monitor, signal.SIGTERM)
 
