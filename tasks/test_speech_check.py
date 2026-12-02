@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import wave
 from collections.abc import Callable
@@ -209,6 +210,8 @@ class PiperSpeechTests(unittest.TestCase):
         command.returncode = 0
         with (
             patch("speech_check.start_dbus_monitor", return_value=(monitor, "")),
+            patch("speech_check._start_dbus_monitor_output_reader"),
+            patch("speech_check._stop_dbus_monitor", return_value=True),
             patch("speech_check.subprocess.Popen", return_value=command) as popen,
             patch("speech_check.stop_process", return_value=("", "")),
         ):
@@ -226,6 +229,74 @@ class PiperSpeechTests(unittest.TestCase):
         self.assertEqual(command_args[command_args.index("-v") + 1], "Alex")
         self.assertIsNone(popen.call_args.kwargs["env"])
 
+    def test_monitored_speech_drains_monitor_output_during_synthesis(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "written"
+            monitor = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-c",
+                    (
+                        "import pathlib, sys, time; "
+                        "sys.stdout.write('x' * 262144); "
+                        "sys.stdout.flush(); "
+                        "sys.stderr.write('y' * 262144); "
+                        "sys.stderr.flush(); "
+                        "pathlib.Path(sys.argv[1]).touch(); "
+                        "time.sleep(60)"
+                    ),
+                    str(marker),
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            command = Mock()
+            command.poll.return_value = None
+            command.returncode = 0
+            communicate_calls = 0
+
+            def wait_for_monitor_output(
+                *, timeout: float | None = None
+            ) -> tuple[str, str]:
+                nonlocal communicate_calls
+                communicate_calls += 1
+                if communicate_calls > 1:
+                    return "", ""
+
+                deadline = time.monotonic() + 1
+                while time.monotonic() < deadline:
+                    if marker.exists():
+                        return "", ""
+                    time.sleep(0.01)
+                raise subprocess.TimeoutExpired(["orca-spiel.spiel"], timeout)
+
+            command.communicate.side_effect = wait_for_monitor_output
+            try:
+                with (
+                    patch(
+                        "speech_check.start_dbus_monitor",
+                        return_value=(monitor, "ready"),
+                    ),
+                    patch("speech_check.subprocess.Popen", return_value=command),
+                ):
+                    output = run_monitored_speech(
+                        "Alex",
+                        "Hello, world!",
+                        False,
+                        Path("speech.wav"),
+                        provider_owner=":1.6",
+                        provider=ESPEAK_PROVIDER,
+                    )
+
+                self.assertTrue(marker.exists())
+                self.assertIn("ready", output)
+                self.assertGreaterEqual(output.count("x"), 262144)
+            finally:
+                if monitor.poll() is None:
+                    monitor.kill()
+                monitor.communicate()
+
     def test_captured_speech_plays_to_the_recorded_sink(self) -> None:
         monitor = Mock()
         monitor.poll.return_value = None
@@ -238,6 +309,8 @@ class PiperSpeechTests(unittest.TestCase):
         command.returncode = 0
         with (
             patch("speech_check.start_dbus_monitor", return_value=(monitor, "")),
+            patch("speech_check._start_dbus_monitor_output_reader"),
+            patch("speech_check._stop_dbus_monitor", return_value=True),
             patch("speech_check.start_audio_recorder", return_value=recorder),
             patch("speech_check.subprocess.Popen", return_value=command) as popen,
             patch("speech_check.stop_process", return_value=("", "")),
@@ -321,6 +394,8 @@ class PiperSpeechTests(unittest.TestCase):
             patch("speech_check.start_audio_recorder", return_value=recorder),
             patch("speech_check.subprocess.Popen", return_value=command),
             patch("speech_check.stop_process", return_value=("", "")) as stop_process,
+            patch("speech_check._start_dbus_monitor_output_reader"),
+            patch("speech_check._stop_dbus_monitor", return_value=True) as stop_monitor,
             self.assertRaises(SystemExit),
         ):
             run_monitored_speech(
@@ -333,12 +408,13 @@ class PiperSpeechTests(unittest.TestCase):
 
         self.assertEqual(
             [call.args[0] for call in stop_process.call_args_list],
-            [command, recorder, monitor],
+            [command, recorder],
         )
         self.assertEqual(
             [call.args[1] for call in stop_process.call_args_list],
-            [signal.SIGTERM, signal.SIGINT, signal.SIGTERM],
+            [signal.SIGTERM, signal.SIGINT],
         )
+        stop_monitor.assert_called_once()
 
     def test_monitored_speech_times_out_and_reaps_children(self) -> None:
         with contextlib.ExitStack() as cleanup:

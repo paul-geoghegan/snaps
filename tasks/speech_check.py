@@ -17,6 +17,7 @@ import wave
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Thread
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -394,6 +395,84 @@ def stop_process(process: subprocess.Popen[str], stop_signal: int) -> tuple[str,
     return stdout or "", stderr or ""
 
 
+def _drain_dbus_monitor_output(
+    monitor: subprocess.Popen[str],
+    stdout_parts: list[str],
+    stderr_parts: list[str],
+    reader_errors: list[str],
+) -> None:
+    if monitor.stdout is None or monitor.stderr is None:
+        reader_errors.append("D-Bus monitor output pipes are unavailable")
+        return
+
+    streams = {
+        monitor.stdout.fileno(): stdout_parts,
+        monitor.stderr.fileno(): stderr_parts,
+    }
+    while streams:
+        try:
+            readable, _, _ = select.select(list(streams), [], [])
+        except OSError as error:
+            reader_errors.append(f"could not wait for D-Bus monitor output: {error}")
+            return
+
+        for fd in readable:
+            try:
+                chunk = os.read(fd, 4096)
+            except OSError as error:
+                reader_errors.append(f"could not read D-Bus monitor output: {error}")
+                streams.pop(fd)
+                continue
+            if chunk:
+                streams[fd].append(chunk.decode("utf-8", errors="replace"))
+            else:
+                streams.pop(fd)
+
+
+def _start_dbus_monitor_output_reader(
+    monitor: subprocess.Popen[str],
+    stdout_parts: list[str],
+    stderr_parts: list[str],
+    reader_errors: list[str],
+) -> Thread:
+    reader = Thread(
+        target=_drain_dbus_monitor_output,
+        args=(monitor, stdout_parts, stderr_parts, reader_errors),
+        daemon=True,
+    )
+    reader.start()
+    return reader
+
+
+def _stop_dbus_monitor(
+    monitor: subprocess.Popen[str],
+    reader: Thread,
+    reader_errors: list[str],
+) -> bool:
+    was_running = monitor.poll() is None
+    if was_running:
+        try:
+            monitor.send_signal(signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+
+    try:
+        monitor.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        try:
+            monitor.kill()
+        except ProcessLookupError:
+            pass
+        monitor.wait()
+
+    reader.join(timeout=5)
+    if reader.is_alive():
+        raise SpeechCheckError("timed out draining D-Bus monitor output")
+    if reader_errors:
+        raise SpeechCheckError(reader_errors[0])
+    return was_running
+
+
 def start_dbus_monitor(provider_owner: str) -> tuple[subprocess.Popen[str], str]:
     monitor = subprocess.Popen(
         [
@@ -531,13 +610,23 @@ def run_monitored_speech(
     provider: str = PIPER_PROVIDER,
 ) -> str:
     monitor: subprocess.Popen[str] | None = None
-    monitor_output = ""
+    monitor_output_parts: list[str] = []
+    monitor_stderr_parts: list[str] = []
+    monitor_reader_errors: list[str] = []
+    monitor_reader: Thread | None = None
     recorder: subprocess.Popen[str] | None = None
     recorder_error = None
     monitor_error = None
     speech_result = None
     try:
-        monitor, monitor_output = start_dbus_monitor(provider_owner)
+        monitor, initial_monitor_output = start_dbus_monitor(provider_owner)
+        monitor_output_parts.append(initial_monitor_output)
+        monitor_reader = _start_dbus_monitor_output_reader(
+            monitor,
+            monitor_output_parts,
+            monitor_stderr_parts,
+            monitor_reader_errors,
+        )
         if capture_audio:
             recorder = start_audio_recorder(recording_path)
 
@@ -592,14 +681,23 @@ def run_monitored_speech(
                     f"(exit {recorder.returncode}): {recorder_stderr}"
                 )
         if monitor is not None:
-            monitor_was_running = monitor.poll() is None
-            monitor_stdout, monitor_stderr = stop_process(monitor, signal.SIGTERM)
-            monitor_output += monitor_stdout
+            if monitor_reader is None:
+                monitor_was_running = monitor.poll() is None
+                monitor_stdout, monitor_stderr = stop_process(
+                    monitor, signal.SIGTERM
+                )
+                monitor_output_parts.append(monitor_stdout)
+                monitor_stderr_parts.append(monitor_stderr)
+            else:
+                monitor_was_running = _stop_dbus_monitor(
+                    monitor, monitor_reader, monitor_reader_errors
+                )
             if not monitor_was_running or monitor.returncode not in (
                 0,
                 -signal.SIGTERM,
                 128 + signal.SIGTERM,
             ):
+                monitor_stderr = "".join(monitor_stderr_parts)
                 monitor_error = (
                     "D-Bus speech monitor failed "
                     f"(exit {monitor.returncode}): {monitor_stderr}"
@@ -615,7 +713,7 @@ def run_monitored_speech(
         raise SpeechCheckError(
             f"Spiel failed for {voice}: {speech_result.stderr or speech_result.stdout}"
         )
-    return monitor_output
+    return "".join(monitor_output_parts)
 
 
 def verify_voice(
