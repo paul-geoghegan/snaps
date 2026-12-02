@@ -39,3 +39,8 @@ actions:
   #   workshop run audible speak
   #   workshop run audible speak en_GB-alan-medium fr_FR-siwis-medium
   speak: tasks/speak_piper_voices.py "$@"
+
+  # Speaks a test phrase with the eSpeak provider through the host, without
+  # recording host audio:
+  #   workshop run audible speak-espeak
+  speak-espeak: tasks/speak_espeak.py --playback-only "$@"

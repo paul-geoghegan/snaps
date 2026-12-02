@@ -15,9 +15,9 @@ Tasks fall into three groups:
 2. Testing the artifacts run in the project's `silent` or `audible` workshops (see [Testing](#testing)).
 3. CI tasks (manifest check and snap discovery) run in the project's `ci` workshop.
 
-Build and install spiel-enabled orca and the piper speech provider (which bundles its voices as snap components), and play some audio to test:
+Build the eSpeak and Piper speech providers plus spiel-enabled Orca, then play audio to test:
 ```bash
-make SNAPS="speech-provider-piper orca-spiel" build
+make SNAPS="speech-provider-espeak speech-provider-piper orca-spiel" build
 workshop launch audible
 workshop connect audible/spiel-snaps:pulse-native audible/system:pulse-native
 workshop run --env PIPER_VOICES="en_GB-alan-medium fr_FR-siwis-medium" audible test
@@ -40,17 +40,17 @@ host: `snapcraft login`).
 
 ## Testing
 
-End-to-end validation runs inside one of the project's [Canonical Workshops](https://github.com/canonical/workshop) (`.workshop/`): Ubuntu 26.04 LXD containers whose base image -- snapd, the base snaps, and the build tools -- is set up once by the SDK's `setup-base` hook and then reused by Workshop on every test run. Both workshops run the same test (it installs the snaps from `output/snaps`, connects the interfaces, and speaks with every Piper voice), verifying the requested voice reaches Piper. The silent workshop also captures the null-sink output and checks that it contains audio; the audible workshop plays through the host without recording it.
+End-to-end validation runs inside one of the project's [Canonical Workshops](https://github.com/canonical/workshop) (`.workshop/`): Ubuntu 26.04 LXD containers whose base image -- snapd, the base snaps, and the build tools -- is set up once by the SDK's `setup-base` hook and then reused by Workshop on every test run. Both workshops run the same test (it installs the snaps from `output/snaps`, connects the interfaces, and speaks with every Piper voice plus eSpeak), verifying the requested provider and voice. The silent workshop also captures the null-sink output and checks that it contains audio; the audible workshop plays through the host without recording it.
 
-Each Piper speech command has a five-minute timeout, allowing time for cold
-startup and model loading. A timeout fails the test and stops Spiel, the D-Bus
-monitor, and (in silent mode) the recorder.
+Each speech command has a five-minute timeout, allowing time for cold startup
+and model loading. A timeout fails the test and stops Spiel, the D-Bus monitor,
+and (in silent mode) the recorder.
 
 ### silent
 
 Plays to a local PulseAudio null sink inside the workshop, so no host audio hardware or session is required. This is the workshop CI runs:
 ```bash
-make SNAPS="speech-provider-piper orca-spiel" build
+make SNAPS="speech-provider-piper speech-provider-espeak orca-spiel" build
 workshop launch silent
 workshop run silent test
 ```
@@ -62,7 +62,7 @@ Plays through the host's PulseAudio (or PipeWire) server, so the voices are actu
 workshop launch audible
 workshop connect audible/spiel-snaps:pulse-native audible/system:pulse-native
 
-make SNAPS="speech-provider-piper orca-spiel" build
+make SNAPS="speech-provider-piper speech-provider-espeak orca-spiel" build
 workshop run audible test
 ```
 
@@ -76,7 +76,19 @@ The workshops have a `speak` action that speaks test phrases with piper voices (
 workshop run silent speak en_GB-alan-medium fr_FR-siwis-medium
 ```
 
-By default the test action also speaks every piper voice, one per locale in `speech-provider-piper/voices.yaml`. To have it test only certain languages (or a single voice), pass a subset via the `PIPER_VOICES` environment variable, from outside the workshop via `workshop run --env` (the `speak` action takes the voices as plain arguments instead):
+The `speak-espeak` action verifies the eSpeak provider using the `Alex` voice
+by default. Pass `--voice` or set `ESPEAK_VOICE` to select another voice. In
+the silent workshop, `--capture-audio` additionally plays to and records the
+`spiel-test` null sink, which must already exist; the full `silent test` action
+sets it up and checks audio automatically. The audible action only plays
+through the host and never records:
+
+```bash
+workshop run silent speak-espeak --voice Alex
+workshop run audible speak-espeak --voice Alex
+```
+
+By default the test action speaks every Piper voice, one per locale in `speech-provider-piper/voices.yaml`, and the eSpeak `Alex` voice. To have it test only certain Piper languages (or a single Piper voice), pass a subset via the `PIPER_VOICES` environment variable, from outside the workshop via `workshop run --env` (the `speak` action takes the voices as plain arguments instead):
 
 ```bash
 workshop run --env PIPER_VOICES="en_GB-alan-medium fr_FR-siwis-medium" audible test

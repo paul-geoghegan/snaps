@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify that Piper receives the requested voice and produces audio."""
+"""Verify that a speech provider receives the requested voice and produces audio."""
 
 import argparse
 import array
@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 import wave
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 VOICE_CATALOG = ROOT / "speech-provider-piper" / "voices.yaml"
 PIPER_PROVIDER = "ai.piper.Speech.Provider"
+ESPEAK_PROVIDER = "org.espeak.Speech.Provider"
 DBUS_INTERFACE = "org.freedesktop.Speech.Provider"
 DBUS_MATCH = f"type='method_call',interface='{DBUS_INTERFACE}',member='Synthesize'"
 SYNTHESIS_HEADER = re.compile(
@@ -35,6 +37,8 @@ MONITOR_START_TIMEOUT_SECONDS = 5
 RECORDER_START_TIMEOUT_SECONDS = 5
 SPEECH_TIMEOUT_SECONDS = 300
 CAPTURE_DRAIN_SECONDS = 0.2
+CAPTURE_SINK = "spiel-test"
+CAPTURE_SOURCE = f"{CAPTURE_SINK}.monitor"
 
 
 class SpeechCheckError(RuntimeError):
@@ -71,13 +75,13 @@ def parse_synthesis_calls(output: str) -> list[SynthesisCall]:
         arguments = STRING_ARGUMENT.findall(output[header.end() : end])
         if len(arguments) < 2:
             raise SpeechCheckError(
-                "Piper Synthesize request did not include a voice ID"
+                "Synthesize request did not include a voice ID"
             )
         calls.append(SynthesisCall(destination=header.group(1), voice=arguments[1]))
 
     if not calls:
         raise SpeechCheckError(
-            "expected at least one Piper Synthesize request, observed 0"
+            "expected at least one Synthesize request, observed 0"
         )
     return calls
 
@@ -106,7 +110,7 @@ def validate_synthesis_calls(
     calls: list[SynthesisCall], expected_owner: str, requested_voice: str
 ) -> None:
     if not calls:
-        raise SpeechCheckError("no Piper Synthesize requests were observed")
+        raise SpeechCheckError("no Synthesize requests were observed")
     for call in calls:
         validate_synthesis_call(call, expected_owner, requested_voice)
 
@@ -308,19 +312,19 @@ def start_audio_recorder(recording_path: Path) -> subprocess.Popen[str]:
     )
     for line in sources.splitlines():
         fields = line.split()
-        if len(fields) >= 2 and fields[1] == "spiel-test.monitor":
+        if len(fields) >= 2 and fields[1] == CAPTURE_SOURCE:
             recorder_source_id = fields[0]
             break
     if recorder_source_id is None:
         raise SpeechCheckError("silent Workshop null-sink monitor is unavailable")
 
-    recorder_name = f"piper-speech-recorder-{os.getpid()}-{time.monotonic_ns()}"
+    recorder_name = f"speech-recorder-{os.getpid()}-{time.monotonic_ns()}"
     recorder = subprocess.Popen(
         [
             "parecord",
             f"--client-name={recorder_name}",
             "--file-format=wav",
-            "--device=spiel-test.monitor",
+            f"--device={CAPTURE_SOURCE}",
             "--rate=44100",
             "--channels=2",
             str(recording_path),
@@ -381,7 +385,11 @@ def recorder_stream_is_ready(
 
 
 def run_monitored_speech(
-    voice: str, phrase: str, capture_audio: bool, recording_path: Path
+    voice: str,
+    phrase: str,
+    capture_audio: bool,
+    recording_path: Path,
+    provider: str = PIPER_PROVIDER,
 ) -> str:
     monitor: subprocess.Popen[str] | None = None
     monitor_output = ""
@@ -397,13 +405,18 @@ def run_monitored_speech(
         command_args = [
             "orca-spiel.spiel",
             "-p",
-            PIPER_PROVIDER,
+            provider,
             "-v",
             voice,
             phrase,
         ]
+        command_env = None
+        if capture_audio:
+            # Play to the recorded sink without changing the server default.
+            command_env = {**os.environ, "PULSE_SINK": CAPTURE_SINK}
         command_process = subprocess.Popen(
             command_args,
+            env=command_env,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -471,13 +484,19 @@ def verify_voice(
 ) -> AudioStats | None:
     ensure_voice_component(voice, snap_output_dir)
     phrase = phrase_for_voice(voice)
+    return verify_speech(PIPER_PROVIDER, voice, phrase, capture_audio)
+
+
+def verify_speech(
+    provider: str, voice: str, phrase: str, capture_audio: bool
+) -> AudioStats | None:
     with tempfile.TemporaryDirectory() as directory:
         recording_path = Path(directory) / "speech.wav"
         monitor_output = run_monitored_speech(
-            voice, phrase, capture_audio, recording_path
+            voice, phrase, capture_audio, recording_path, provider
         )
         calls = parse_synthesis_calls(monitor_output)
-        validate_synthesis_calls(calls, get_service_owner(PIPER_PROVIDER), voice)
+        validate_synthesis_calls(calls, get_service_owner(provider), voice)
 
         if not capture_audio:
             return None
@@ -491,10 +510,22 @@ def handle_sigterm(signum: int, _frame: object) -> None:
 
 
 def run_voice_check(voice: str, capture_audio: bool, snap_output_dir: Path) -> int:
+    return run_provider_check(
+        "Piper",
+        voice,
+        lambda: verify_voice(voice, capture_audio, snap_output_dir),
+    )
+
+
+def run_provider_check(
+    provider_name: str,
+    voice: str,
+    verification: Callable[[], AudioStats | None],
+) -> int:
     previous_sigterm_handler = signal.signal(signal.SIGTERM, handle_sigterm)
     try:
         try:
-            stats = verify_voice(voice, capture_audio, snap_output_dir)
+            stats = verification()
         except (SpeechCheckError, OSError, EOFError, wave.Error) as error:
             print(f"{voice}: {error}", file=sys.stderr)
             return 1
@@ -503,11 +534,11 @@ def run_voice_check(voice: str, capture_audio: bool, snap_output_dir: Path) -> i
 
     if stats is not None:
         print(
-            f"{voice}: verified Piper request and audio "
+            f"{voice}: verified {provider_name} request and audio "
             f"(RMS {stats.rms:.2f}, peak {stats.peak})"
         )
     else:
-        print(f"{voice}: verified Piper request")
+        print(f"{voice}: verified {provider_name} request")
     return 0
 
 

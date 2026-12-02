@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 
 import yaml
-from piper_speech import run_voice_check
+from speech_check import run_voice_check
 
 VOICES_YAML = os.path.join("speech-provider-piper", "voices.yaml")
 
