@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for Piper speech-output validation."""
+"""Unit tests for the shared speech-check harness."""
 
 import contextlib
 import io
@@ -31,7 +31,6 @@ from speech_check import (
     validate_synthesis_calls,
     verify_speech,
 )
-from speak_piper_voices import main as speak_voices_main
 from speak_espeak import main as speak_espeak_main
 
 
@@ -430,28 +429,6 @@ class PiperSpeechTests(unittest.TestCase):
 
         self.assertEqual(exit_error.exception.code, 128 + signal.SIGTERM)
         self.assertIs(signal.getsignal(signal.SIGTERM), old_handler)
-
-    def test_workshop_speak_action_uses_shared_voice_check(self) -> None:
-        with (
-            patch.dict(
-                os.environ,
-                {
-                    "PIPER_CAPTURE_AUDIO": "1",
-                    "SNAP_OUTPUT_DIR": "output/test-snaps",
-                },
-            ),
-            patch(
-                "speak_piper_voices.run_voice_check", return_value=0
-            ) as run_voice_check,
-        ):
-            self.assertEqual(
-                speak_voices_main(["speak_piper_voices.py", "en_GB-alan-medium"]),
-                0,
-            )
-
-        run_voice_check.assert_called_once_with(
-            "en_GB-alan-medium", True, Path("output/test-snaps")
-        )
 
     def test_reject_empty_or_null_test_phrase(self) -> None:
         for phrase in ("", "null\n"):

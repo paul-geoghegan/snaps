@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Failure and atomicity tests for the Piper manifest generator."""
+"""Failure, atomicity, and naming tests for the Piper manifest generator."""
 
 import shutil
 import subprocess
@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 PIPER_DIR = ROOT / "speech-provider-piper"
 
 
@@ -31,13 +31,16 @@ class GenerateSnapcraftTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temp_dir.cleanup()
 
-    def assert_generation_fails(self, diagnostic: str) -> None:
-        result = subprocess.run(
+    def generate(self) -> subprocess.CompletedProcess:
+        return subprocess.run(
             ["bash", str(self.fixture / "generate_snapcraft.sh")],
             capture_output=True,
             check=False,
             text=True,
         )
+
+    def assert_generation_fails(self, diagnostic: str) -> None:
+        result = self.generate()
 
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(diagnostic, result.stdout + result.stderr)
@@ -86,12 +89,55 @@ class GenerateSnapcraftTests(unittest.TestCase):
         self.assert_generation_fails("invalid voice ID for locale en-US")
 
     def test_invalid_component_name_leaves_existing_manifest_unchanged(self) -> None:
+        # Underscores in voice names and qualities are sanitized into
+        # hyphens (see test_underscore_voice_id_sanitizes_component_name
+        # and test_x_low_quality_sanitizes_component_name); a component
+        # name is still rejected when it exceeds the 40-character limit.
+        # The quality is hyphen-free so only the length can trip the
+        # check.
         self.voices.write_text(
-            "en-US: {test_phrase: Hello, voices: [test_voice-x_low]}\n",
+            "en-US: {test_phrase: Hello,"
+            " voices: [test_voice_with_a_very_long_name-low]}\n",
             encoding="utf-8",
         )
         self.assert_generation_fails(
-            "invalid snap component name for en-US test_voice-x_low"
+            "invalid snap component name for en-US"
+            " test_voice_with_a_very_long_name-low"
+        )
+
+    def test_underscore_voice_id_sanitizes_component_name(self) -> None:
+        # piper voice names can contain underscores (sr_RS
+        # serbski_institut); only the snap component name may not, so the
+        # generated part and component use hyphens while the voice
+        # directory, .onnx file name, and summary keep the piper spelling.
+        self.voices.write_text(
+            "sr-RS: {test_phrase: Dobar dan, voices: [serbski_institut-medium]}\n",
+            encoding="utf-8",
+        )
+        result = self.generate()
+        self.assertEqual(0, result.returncode, result.stderr)
+        manifest = self.output.read_text(encoding="utf-8")
+        self.assertIn("  voices-sr-rs-serbski-institut-medium:", manifest)
+        self.assertIn(
+            "sr_RS-serbski_institut-medium/sr_RS-serbski_institut-medium.onnx:",
+            manifest,
+        )
+        self.assertIn("summary: sr-RS serbski_institut voice for Piper", manifest)
+
+    def test_x_low_quality_sanitizes_component_name(self) -> None:
+        # x_low is a valid piper quality, so its underscore must be
+        # sanitized out of the component name as well; the .onnx file
+        # name keeps the piper spelling.
+        self.voices.write_text(
+            "en-US: {test_phrase: Hello, voices: [some_voice-x_low]}\n",
+            encoding="utf-8",
+        )
+        result = self.generate()
+        self.assertEqual(0, result.returncode, result.stderr)
+        manifest = self.output.read_text(encoding="utf-8")
+        self.assertIn("  voices-en-us-some-voice-x-low:", manifest)
+        self.assertIn(
+            "en_US-some_voice-x_low/en_US-some_voice-x_low.onnx:", manifest
         )
 
     def test_duplicate_component_leaves_existing_manifest_unchanged(self) -> None:

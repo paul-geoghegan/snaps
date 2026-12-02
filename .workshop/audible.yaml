@@ -27,6 +27,8 @@ sdks:
         endpoint: $XDG_RUNTIME_DIR/pulse/native
 
 actions:
+  install: tasks/install_snaps.sh "$@"
+
   # Same regression test as the silent workshop, but audible: speech plays
   # through the tunneled host pulse server. See the README's Testing section
   # for the one-time tunnel setup.
@@ -34,11 +36,12 @@ actions:
 
   # Speaks test phrases with piper voices through the tunneled host pulse
   # server, installing each voice's snap component on demand; see
-  # tasks/speak_piper_voices.py. With no arguments every voice in
+  # speech-provider-piper/tests/speak_piper_voices.py. With no arguments
+  # every voice in
   # speech-provider-piper/voices.yaml is spoken:
   #   workshop run audible speak
   #   workshop run audible speak en_GB-alan-medium fr_FR-siwis-medium
-  speak: tasks/speak_piper_voices.py "$@"
+  speak: speech-provider-piper/tests/speak_piper_voices.py "$@"
 
   # Speaks a test phrase with the eSpeak provider through the host, without
   # recording host audio:

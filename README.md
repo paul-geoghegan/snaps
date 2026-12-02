@@ -66,7 +66,7 @@ make SNAPS="speech-provider-piper speech-provider-espeak orca-spiel" build
 workshop run audible test
 ```
 
-Run `workshop refresh <name>` after changing the workshop definitions or the SDK's hooks (for example, to install `dbus-bin`), and `workshop restore <name>` to reset a workshop to its freshly-set-up base state. Inside a workshop shell, the actions' scripts live in `tasks/`.
+Run `workshop refresh <name>` after changing the workshop definitions or the SDK's hooks (for example, to install `dbus-bin`), and `workshop restore <name>` to reset a workshop to its freshly-set-up base state. Inside a workshop shell, action scripts live in `tasks/` and `speech-provider-piper/tests/`.
 
 ### Speaking voices
 
@@ -88,7 +88,9 @@ workshop run silent speak-espeak --voice Alex
 workshop run audible speak-espeak --voice Alex
 ```
 
-By default the test action speaks every Piper voice, one per locale in `speech-provider-piper/voices.yaml`, and the eSpeak `Alex` voice. To have it test only certain Piper languages (or a single Piper voice), pass a subset via the `PIPER_VOICES` environment variable, from outside the workshop via `workshop run --env` (the `speak` action takes the voices as plain arguments instead):
+Multi-speaker models list one voice identifier per speaker, suffixed with `#<speaker>` (e.g. `sr_RS-serbski_institut-medium#0` and `#1` for the Serbian voice's two speakers): speaking a plain identifier tests every speaker the model config declares — failing if the provider lists fewer — while a suffixed identifier tests just that one.
+
+By default the test action speaks every Piper voice in `speech-provider-piper/voices.yaml`, testing each speaker of multi-speaker models individually, plus the eSpeak `Alex` voice. To test only selected Piper voices, pass a subset through `PIPER_VOICES` from outside the workshop with `workshop run --env` (the `speak` action takes voice IDs as plain arguments instead):
 
 ```bash
 workshop run --env PIPER_VOICES="en_GB-alan-medium fr_FR-siwis-medium" audible test
