@@ -3,6 +3,7 @@
 
 import argparse
 import array
+import json
 import math
 import os
 import re
@@ -17,8 +18,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 VOICE_CATALOG = ROOT / "speech-provider-piper" / "voices.yaml"
+# The voices directory speech-provider-piper is built with (meson
+# -Dvoices_dir, populated by the voice components' install hooks).
+VOICES_DIR = Path("/var/snap/speech-provider-piper/current/voices")
 PIPER_PROVIDER = "ai.piper.Speech.Provider"
 DBUS_INTERFACE = "org.freedesktop.Speech.Provider"
 DBUS_MATCH = f"type='method_call',interface='{DBUS_INTERFACE}',member='Synthesize'"
@@ -112,7 +116,72 @@ def validate_synthesis_calls(
 
 
 def component_name_for_voice(voice: str) -> str:
-    return f"voices-{voice.lower().replace('_', '-')}"
+    return f"voices-{voice.partition('#')[0].lower().replace('_', '-')}"
+
+
+def list_provider_voices() -> list[str]:
+    """Return the voice identifiers Spiel lists for the Piper provider."""
+    output = run_checked(
+        ["orca-spiel.spiel", "-V"], "could not list Spiel voices"
+    )
+    identifiers = []
+    for line in output.splitlines():
+        fields = line.split()
+        # The last two columns are the identifier and the provider; the
+        # name and language columns may contain spaces.
+        if len(fields) >= 2 and fields[-1] == PIPER_PROVIDER:
+            identifiers.append(fields[-2])
+    return identifiers
+
+
+def model_speaker_count(voice: str) -> int:
+    """Speakers declared by the model config piper loads for this voice."""
+    config_path = VOICES_DIR / voice / f"{voice}.onnx.json"
+    try:
+        config = json.loads(config_path.read_text())
+    except (OSError, ValueError) as error:
+        raise SpeechCheckError(
+            f"could not read the model config for {voice} ({config_path}):"
+            f" {error}"
+        ) from error
+    try:
+        return int(config["num_speakers"])
+    except (KeyError, TypeError, ValueError) as error:
+        raise SpeechCheckError(
+            f"{config_path} declares no usable speaker count: {error}"
+        ) from error
+
+
+def speaker_variants(voice: str, identifiers: list[str]) -> list[str]:
+    """Expand a catalog voice ID to the identifiers the provider lists.
+
+    Multi-speaker models expose one identifier per speaker, suffixed with
+    "#<index>" (e.g. sr_RS-serbski_institut-medium#0): a plain ID expands
+    to every listed speaker of the model, a suffixed ID selects exactly
+    that speaker.
+    """
+    if voice in identifiers:
+        return [voice]
+    if "#" in voice:
+        # An explicitly suffixed request must match a listed identifier.
+        raise SpeechCheckError(
+            f"voice {voice} is not provided by {PIPER_PROVIDER} "
+            f"(listed: {', '.join(identifiers) or 'none'})"
+        )
+    variants = sorted(
+        (
+            identifier
+            for identifier in identifiers
+            if identifier.partition("#")[0] == voice
+        ),
+        key=lambda identifier: int(identifier.partition("#")[2] or 0),
+    )
+    if not variants:
+        raise SpeechCheckError(
+            f"voice {voice} is not provided by {PIPER_PROVIDER} "
+            f"(listed: {', '.join(identifiers) or 'none'})"
+        )
+    return variants
 
 
 def run_checked(
@@ -155,6 +224,21 @@ def ensure_voice_component(voice: str, snap_output_dir: Path) -> None:
         re.MULTILINE,
     ):
         return
+
+    # snapd rejects component files the installed snap does not declare;
+    # that means the installed speech-provider-piper predates this voice.
+    if not re.search(
+        rf"^speech-provider-piper\+{re.escape(component)}\s",
+        installed_components,
+        re.MULTILINE,
+    ):
+        raise SpeechCheckError(
+            f"the installed speech-provider-piper snap does not declare "
+            f"component {component}, so it predates this voice; reinstall "
+            "the snaps from the current build first (the test action does, "
+            "or in a workshop: workshop run <workshop> install "
+            "speech-provider-piper)"
+        )
 
     component_files = sorted(
         snap_output_dir.glob(f"speech-provider-piper+{component}_*.comp")
@@ -468,22 +552,54 @@ def run_monitored_speech(
 
 def verify_voice(
     voice: str, capture_audio: bool, snap_output_dir: Path
-) -> AudioStats | None:
+) -> list[tuple[str, AudioStats | None]]:
     ensure_voice_component(voice, snap_output_dir)
     phrase = phrase_for_voice(voice)
+    # Spiel matches -v against the identifiers the provider lists, which
+    # carry a "#<speaker>" suffix for multi-speaker models; an unresolved
+    # ID would silently fall back to the provider's default voice. Test
+    # every listed speaker unless one is requested explicitly.
+    identifiers = list_provider_voices()
+    variants = speaker_variants(voice, identifiers)
+    if "#" not in voice:
+        # An unsuffixed request covers the whole model: require the
+        # provider to list every speaker the model config declares, so a
+        # speaker vanishing from the listing fails the test instead of
+        # silently shrinking its coverage. Single-speaker models are
+        # listed without a suffix.
+        num_speakers = model_speaker_count(voice)
+        if num_speakers == 1:
+            expected = {voice}
+        else:
+            expected = {f"{voice}#{index}" for index in range(num_speakers)}
+        listed = {
+            identifier
+            for identifier in identifiers
+            if identifier.partition("#")[0] == voice
+        }
+        if listed != expected:
+            raise SpeechCheckError(
+                f"{voice}: expected {num_speakers} speaker identifier(s)"
+                f" {sorted(expected)}, provider lists {sorted(listed)}"
+            )
+    results: list[tuple[str, AudioStats | None]] = []
     with tempfile.TemporaryDirectory() as directory:
-        recording_path = Path(directory) / "speech.wav"
-        monitor_output = run_monitored_speech(
-            voice, phrase, capture_audio, recording_path
-        )
-        calls = parse_synthesis_calls(monitor_output)
-        validate_synthesis_calls(calls, get_service_owner(PIPER_PROVIDER), voice)
+        for number, identifier in enumerate(variants):
+            recording_path = Path(directory) / f"speech-{number}.wav"
+            monitor_output = run_monitored_speech(
+                identifier, phrase, capture_audio, recording_path
+            )
+            calls = parse_synthesis_calls(monitor_output)
+            validate_synthesis_calls(
+                calls, get_service_owner(PIPER_PROVIDER), identifier
+            )
 
-        if not capture_audio:
-            return None
-        stats = audio_stats(recording_path)
-        validate_audio(stats)
-        return stats
+            stats = None
+            if capture_audio:
+                stats = audio_stats(recording_path)
+                validate_audio(stats)
+            results.append((identifier, stats))
+    return results
 
 
 def handle_sigterm(signum: int, _frame: object) -> None:
@@ -494,20 +610,21 @@ def run_voice_check(voice: str, capture_audio: bool, snap_output_dir: Path) -> i
     previous_sigterm_handler = signal.signal(signal.SIGTERM, handle_sigterm)
     try:
         try:
-            stats = verify_voice(voice, capture_audio, snap_output_dir)
+            results = verify_voice(voice, capture_audio, snap_output_dir)
         except (SpeechCheckError, OSError, EOFError, wave.Error) as error:
             print(f"{voice}: {error}", file=sys.stderr)
             return 1
     finally:
         signal.signal(signal.SIGTERM, previous_sigterm_handler)
 
-    if stats is not None:
-        print(
-            f"{voice}: verified Piper request and audio "
-            f"(RMS {stats.rms:.2f}, peak {stats.peak})"
-        )
-    else:
-        print(f"{voice}: verified Piper request")
+    for identifier, stats in results:
+        if stats is not None:
+            print(
+                f"{identifier}: verified Piper request and audio "
+                f"(RMS {stats.rms:.2f}, peak {stats.peak})"
+            )
+        else:
+            print(f"{identifier}: verified Piper request")
     return 0
 
 

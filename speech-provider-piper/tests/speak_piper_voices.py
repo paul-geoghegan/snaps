@@ -8,8 +8,12 @@
 #   workshop run silent speak en_GB-alan-medium              # one voice
 #   workshop run silent speak en_GB-alan-medium fr_FR-siwis-medium
 #
-# Voice identifiers are as shown by `orca-spiel.spiel -V`
-# (<locale with _>-<name>, e.g. en_GB-alan-medium); with none given, the
+# Voice identifiers are the catalog IDs as shown by `orca-spiel.spiel -V`
+# (<locale with _>-<name>, e.g. en_GB-alan-medium). Multi-speaker models list
+# one identifier per speaker with a "#<speaker>" suffix (e.g.
+# sr_RS-serbski_institut-medium#1): a plain catalog ID speaks every speaker
+# the model config declares (failing if the provider lists fewer), a
+# suffixed ID speaks just that one. With none given, the
 # PIPER_VOICES environment variable's voices are spoken if it is set, and
 # otherwise every voice in speech-provider-piper/voices.yaml. The snaps must
 # already be installed and connected (the test action does that), and
@@ -30,7 +34,9 @@ VOICES_YAML = os.path.join("speech-provider-piper", "voices.yaml")
 
 
 def main(argv):
-    os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    os.chdir(
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+    )
     snap_output_dir = Path(os.environ.get("SNAP_OUTPUT_DIR", "output/snaps"))
     capture_audio = os.environ.get("PIPER_CAPTURE_AUDIO") == "1"
 
@@ -47,9 +53,14 @@ def main(argv):
     # `workshop run --env PIPER_VOICES=... <workshop> test|speak`.
     requested = argv[1:] or shlex.split(os.environ.get("PIPER_VOICES", "")) or voices
     for voice in requested:
-        if voice not in voices:
+        base, separator, suffix = voice.partition("#")
+        # "#<speaker>" selects one speaker of a multi-speaker model; the
+        # speaker index itself is validated against the provider later.
+        if base not in voices or (separator and not suffix.isdigit()):
             print(
-                f"unknown voice '{voice}'; valid voices:\n" + "\n".join(voices),
+                f"unknown voice '{voice}'; valid voices:\n" + "\n".join(voices)
+                + "\n(multi-speaker models also accept \"#<speaker>\" suffixes,"
+                ' e.g. sr_RS-serbski_institut-medium#1)',
                 file=sys.stderr,
             )
             return 1
