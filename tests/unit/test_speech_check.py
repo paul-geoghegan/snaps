@@ -11,11 +11,10 @@ import tempfile
 import time
 import unittest
 import wave
-from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from speech_check import (
+from tests.snap.speech_check import (
     ESPEAK_PROVIDER,
     SpeechCheckError,
     audio_stats,
@@ -32,44 +31,12 @@ from speech_check import (
     validate_synthesis_calls,
     verify_speech,
 )
-from speak_espeak import main as speak_espeak_main
-
-
-def synthesis_request(
-    destination: str, *arguments: str, sender: str = ":1.21", serial: int = 13
-) -> str:
-    header = (
-        f"method call time=1.23 sender={sender} -> "
-        f"destination={destination} serial={serial} path=/ai/piper/Speech/Provider; "
-        "interface=org.freedesktop.Speech.Provider; member=Synthesize\n"
-    )
-    return header + "".join(f'   string "{argument}"\n' for argument in arguments)
-
-
-def synthesis_reply(
-    reply_serial: int,
-    error_name: str | None = None,
-    sender: str = ":1.6",
-    destination: str = ":1.21",
-) -> str:
-    if error_name:
-        return (
-            f"method error time=1.24 sender={sender} -> destination={destination} "
-            f"serial=14 reply_serial={reply_serial} error_name={error_name}\n"
-        )
-    return (
-        f"method return time=1.24 sender={sender} -> destination={destination} "
-        f"serial=14 reply_serial={reply_serial}\n"
-    )
-
-
-def synthesis_exchange(
-    destination: str, *arguments: str, serial: int = 13
-) -> str:
-    return synthesis_request(destination, *arguments, serial=serial) + synthesis_reply(
-        serial,
-        sender=destination,
-    )
+from tests.snap.speak_espeak import main as speak_espeak_main
+from tests.unit.speech_fixtures import (
+    synthesis_exchange,
+    synthesis_reply,
+    synthesis_request,
+)
 
 
 class PiperSpeechTests(unittest.TestCase):
@@ -104,6 +71,14 @@ class PiperSpeechTests(unittest.TestCase):
 
         with self.assertRaisesRegex(SpeechCheckError, "no matching reply"):
             validate_synthesis_calls(calls, ":1.6", "Alex")
+
+    def test_reject_synthesis_request_without_successful_reply(self) -> None:
+        calls = parse_synthesis_calls(
+            synthesis_request(":1.6", "Hello.", "en_GB-alan-medium", "")
+        )
+
+        with self.assertRaisesRegex(SpeechCheckError, "no matching reply"):
+            validate_synthesis_calls(calls, ":1.6", "en_GB-alan-medium")
 
     def test_reject_synthesis_reply_for_another_caller(self) -> None:
         output = synthesis_request(":1.6", "Hello.", "Alex", "") + synthesis_reply(
@@ -209,11 +184,11 @@ class PiperSpeechTests(unittest.TestCase):
         command.communicate.return_value = ("", "")
         command.returncode = 0
         with (
-            patch("speech_check.start_dbus_monitor", return_value=(monitor, "")),
-            patch("speech_check._start_dbus_monitor_output_reader"),
-            patch("speech_check._stop_dbus_monitor", return_value=True),
-            patch("speech_check.subprocess.Popen", return_value=command) as popen,
-            patch("speech_check.stop_process", return_value=("", "")),
+            patch("tests.snap.speech_check.start_dbus_monitor", return_value=(monitor, "")),
+            patch("tests.snap.speech_check._start_dbus_monitor_output_reader"),
+            patch("tests.snap.speech_check._stop_dbus_monitor", return_value=True),
+            patch("tests.snap.speech_check.subprocess.Popen", return_value=command) as popen,
+            patch("tests.snap.speech_check.stop_process", return_value=("", "")),
         ):
             run_monitored_speech(
                 "Alex",
@@ -275,10 +250,10 @@ class PiperSpeechTests(unittest.TestCase):
             try:
                 with (
                     patch(
-                        "speech_check.start_dbus_monitor",
+                        "tests.snap.speech_check.start_dbus_monitor",
                         return_value=(monitor, "ready"),
                     ),
-                    patch("speech_check.subprocess.Popen", return_value=command),
+                    patch("tests.snap.speech_check.subprocess.Popen", return_value=command),
                 ):
                     output = run_monitored_speech(
                         "Alex",
@@ -308,13 +283,13 @@ class PiperSpeechTests(unittest.TestCase):
         command.communicate.return_value = ("", "")
         command.returncode = 0
         with (
-            patch("speech_check.start_dbus_monitor", return_value=(monitor, "")),
-            patch("speech_check._start_dbus_monitor_output_reader"),
-            patch("speech_check._stop_dbus_monitor", return_value=True),
-            patch("speech_check.start_audio_recorder", return_value=recorder),
-            patch("speech_check.subprocess.Popen", return_value=command) as popen,
-            patch("speech_check.stop_process", return_value=("", "")),
-            patch("speech_check.time.sleep"),
+            patch("tests.snap.speech_check.start_dbus_monitor", return_value=(monitor, "")),
+            patch("tests.snap.speech_check._start_dbus_monitor_output_reader"),
+            patch("tests.snap.speech_check._stop_dbus_monitor", return_value=True),
+            patch("tests.snap.speech_check.start_audio_recorder", return_value=recorder),
+            patch("tests.snap.speech_check.subprocess.Popen", return_value=command) as popen,
+            patch("tests.snap.speech_check.stop_process", return_value=("", "")),
+            patch("tests.snap.speech_check.time.sleep"),
         ):
             run_monitored_speech(
                 "Alex",
@@ -331,9 +306,9 @@ class PiperSpeechTests(unittest.TestCase):
         output = synthesis_exchange(":1.6", "Hello, world!", "Alex", "")
         with (
             patch(
-                "speech_check.run_monitored_speech", return_value=output
+                "tests.snap.speech_check.run_monitored_speech", return_value=output
             ) as monitored_speech,
-            patch("speech_check.get_service_owner", return_value=":1.6") as owner,
+            patch("tests.snap.speech_check.get_service_owner", return_value=":1.6") as owner,
         ):
             stats = verify_speech(ESPEAK_PROVIDER, "Alex", "Hello, world!", False)
 
@@ -344,22 +319,65 @@ class PiperSpeechTests(unittest.TestCase):
         self.assertEqual(call_args[5], ESPEAK_PROVIDER)
         owner.assert_called_once_with(ESPEAK_PROVIDER)
 
-    def test_espeak_action_uses_default_voice_and_optional_audio_capture(self) -> None:
-        def verify_action(
-            provider_name: str, voice: str, verification: Callable[[], object]
-        ) -> int:
-            self.assertEqual(provider_name, "eSpeak")
-            self.assertEqual(voice, "Alex")
-            verification()
-            return 0
+    def test_espeak_action_works_with_running_and_inactive_providers(self) -> None:
+        for initially_running in (True, False):
+            with self.subTest(initially_running=initially_running):
+                running = initially_running
+                activation_count = 0
+
+                def dbus_send(
+                    command: list[str], **_kwargs: object
+                ) -> subprocess.CompletedProcess[str]:
+                    nonlocal running, activation_count
+                    self.assertIn(f"string:{ESPEAK_PROVIDER}", command)
+                    if "org.freedesktop.DBus.NameHasOwner" in command:
+                        output = f"   boolean {'true' if running else 'false'}\n"
+                    elif "org.freedesktop.DBus.StartServiceByName" in command:
+                        running = True
+                        activation_count += 1
+                        output = "   uint32 1\n"
+                    elif "org.freedesktop.DBus.GetNameOwner" in command:
+                        if not running:
+                            return subprocess.CompletedProcess(
+                                command, 1, "", "org.freedesktop.DBus.Error.NameHasNoOwner"
+                            )
+                        output = '   string ":1.6"\n'
+                    else:
+                        self.fail(f"unexpected D-Bus command: {command}")
+                    return subprocess.CompletedProcess(command, 0, output, "")
+
+                output = synthesis_exchange(":1.6", "Hello, world!", "Alex", "")
+                with (
+                    patch("tests.snap.speech_check.subprocess.run", side_effect=dbus_send),
+                    patch("tests.snap.speech_check.run_monitored_speech", return_value=output),
+                    contextlib.redirect_stdout(io.StringIO()) as stdout,
+                ):
+                    self.assertEqual(speak_espeak_main(["--playback-only"]), 0)
+
+                self.assertEqual(activation_count, 0 if initially_running else 1)
+                self.assertIn("Alex: verified eSpeak request", stdout.getvalue())
+
+    def test_espeak_action_reports_provider_activation_failure(self) -> None:
+        def dbus_send(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+            if "org.freedesktop.DBus.NameHasOwner" in command:
+                return subprocess.CompletedProcess(command, 0, "   boolean false\n", "")
+            return subprocess.CompletedProcess(command, 1, "", "service unavailable")
 
         with (
+            patch("tests.snap.speech_check.subprocess.run", side_effect=dbus_send),
+            patch("tests.snap.speech_check.run_monitored_speech") as monitored_speech,
+            contextlib.redirect_stderr(io.StringIO()) as stderr,
+        ):
+            self.assertEqual(speak_espeak_main(["--playback-only"]), 1)
+
+        self.assertIn("service unavailable", stderr.getvalue())
+        monitored_speech.assert_not_called()
+
+    def test_espeak_action_uses_default_voice_and_optional_audio_capture(self) -> None:
+        with (
             patch.dict(os.environ, {}, clear=True),
-            patch(
-                "speak_espeak.run_provider_check",
-                side_effect=verify_action,
-            ),
-            patch("speak_espeak.verify_speech") as verify_speech_mock,
+            patch("tests.snap.speak_espeak.verify_speech", return_value=None) as verify_speech_mock,
+            contextlib.redirect_stdout(io.StringIO()) as stdout,
         ):
             self.assertEqual(
                 speak_espeak_main([]),
@@ -383,6 +401,7 @@ class PiperSpeechTests(unittest.TestCase):
                 (ESPEAK_PROVIDER, "Alex", "Hello, world!", False),
             ],
         )
+        self.assertEqual(stdout.getvalue().count("Alex: verified eSpeak request"), 3)
 
     def test_monitored_speech_stops_children_when_interrupted(self) -> None:
         monitor = Mock()
@@ -390,12 +409,12 @@ class PiperSpeechTests(unittest.TestCase):
         command = Mock()
         command.communicate.side_effect = SystemExit(143)
         with (
-            patch("speech_check.start_dbus_monitor", return_value=(monitor, "ready")),
-            patch("speech_check.start_audio_recorder", return_value=recorder),
-            patch("speech_check.subprocess.Popen", return_value=command),
-            patch("speech_check.stop_process", return_value=("", "")) as stop_process,
-            patch("speech_check._start_dbus_monitor_output_reader"),
-            patch("speech_check._stop_dbus_monitor", return_value=True) as stop_monitor,
+            patch("tests.snap.speech_check.start_dbus_monitor", return_value=(monitor, "ready")),
+            patch("tests.snap.speech_check.start_audio_recorder", return_value=recorder),
+            patch("tests.snap.speech_check.subprocess.Popen", return_value=command),
+            patch("tests.snap.speech_check.stop_process", return_value=("", "")) as stop_process,
+            patch("tests.snap.speech_check._start_dbus_monitor_output_reader"),
+            patch("tests.snap.speech_check._stop_dbus_monitor", return_value=True) as stop_monitor,
             self.assertRaises(SystemExit),
         ):
             run_monitored_speech(
@@ -435,10 +454,10 @@ class PiperSpeechTests(unittest.TestCase):
             recorder = waiting_process(60)
             command = waiting_process(2)
             with (
-                patch("speech_check.start_dbus_monitor", return_value=(monitor, "")),
-                patch("speech_check.start_audio_recorder", return_value=recorder),
-                patch("speech_check.subprocess.Popen", return_value=command),
-                patch("speech_check.SPEECH_TIMEOUT_SECONDS", 0.1),
+                patch("tests.snap.speech_check.start_dbus_monitor", return_value=(monitor, "")),
+                patch("tests.snap.speech_check.start_audio_recorder", return_value=recorder),
+                patch("tests.snap.speech_check.subprocess.Popen", return_value=command),
+                patch("tests.snap.speech_check.SPEECH_TIMEOUT_SECONDS", 0.1),
                 self.assertRaisesRegex(SpeechCheckError, "Spiel timed out"),
             ):
                 run_monitored_speech(
@@ -459,9 +478,9 @@ class PiperSpeechTests(unittest.TestCase):
         monitor.poll.return_value = None
         monitor.communicate.return_value = ("", "")
         with (
-            patch("speech_check.subprocess.Popen", return_value=monitor),
-            patch("speech_check.select.select", side_effect=KeyboardInterrupt),
-            patch("speech_check.stop_process", return_value=("", "")) as stop_process,
+            patch("tests.snap.speech_check.subprocess.Popen", return_value=monitor),
+            patch("tests.snap.speech_check.select.select", side_effect=KeyboardInterrupt),
+            patch("tests.snap.speech_check.stop_process", return_value=("", "")) as stop_process,
             self.assertRaises(KeyboardInterrupt),
         ):
             start_dbus_monitor(":1.6")
@@ -473,14 +492,14 @@ class PiperSpeechTests(unittest.TestCase):
         recorder.poll.return_value = None
         with (
             patch(
-                "speech_check.run_pactl",
+                "tests.snap.speech_check.run_pactl",
                 side_effect=[
                     "12 spiel-test.monitor module-null-sink.c RUNNING",
                     KeyboardInterrupt(),
                 ],
             ),
-            patch("speech_check.subprocess.Popen", return_value=recorder),
-            patch("speech_check.stop_process", return_value=("", "")) as stop_process,
+            patch("tests.snap.speech_check.subprocess.Popen", return_value=recorder),
+            patch("tests.snap.speech_check.stop_process", return_value=("", "")) as stop_process,
             self.assertRaises(KeyboardInterrupt),
         ):
             start_audio_recorder(Path("speech.wav"))
@@ -496,9 +515,9 @@ class PiperSpeechTests(unittest.TestCase):
 
         with (
             patch(
-                "speech_check.verify_voice", side_effect=terminate_during_verification
+                "tests.snap.speech_check.verify_voice", side_effect=terminate_during_verification
             ),
-            patch("sys.argv", ["speech_check.py", "--voice", "en_GB-alan-medium"]),
+            patch("sys.argv", ["tests.snap.speech_check.py", "--voice", "en_GB-alan-medium"]),
             self.assertRaises(SystemExit) as exit_error,
         ):
             main()
@@ -511,7 +530,7 @@ class PiperSpeechTests(unittest.TestCase):
             with (
                 self.subTest(phrase=phrase),
                 patch(
-                    "speech_check.subprocess.run",
+                    "tests.snap.speech_check.subprocess.run",
                     return_value=subprocess.CompletedProcess(
                         args=["yq"], returncode=0, stdout=phrase, stderr=""
                     ),
@@ -524,8 +543,8 @@ class PiperSpeechTests(unittest.TestCase):
         for error in (OSError("missing audio"), wave.Error("invalid audio")):
             with (
                 self.subTest(error=error),
-                patch("speech_check.verify_voice", side_effect=error),
-                patch("sys.argv", ["speech_check.py", "--voice", "en_GB-alan-medium"]),
+                patch("tests.snap.speech_check.verify_voice", side_effect=error),
+                patch("sys.argv", ["tests.snap.speech_check.py", "--voice", "en_GB-alan-medium"]),
             ):
                 stderr = io.StringIO()
                 with contextlib.redirect_stderr(stderr):

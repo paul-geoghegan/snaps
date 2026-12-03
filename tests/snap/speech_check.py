@@ -366,13 +366,41 @@ def phrase_for_voice(voice: str) -> str:
 
 
 def get_service_owner(provider: str) -> str:
+    bus_command = [
+        "dbus-send",
+        "--session",
+        "--print-reply",
+        "--dest=org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+    ]
+    has_owner_output = run_checked(
+        [
+            *bus_command,
+            "org.freedesktop.DBus.NameHasOwner",
+            f"string:{provider}",
+        ],
+        f"could not check provider {provider}",
+    )
+    has_owner = re.findall(
+        r"^\s+boolean (true|false)\s*$", has_owner_output, re.MULTILINE
+    )
+    if len(has_owner) != 1:
+        raise SpeechCheckError(
+            f"could not determine whether provider {provider} is running"
+        )
+    if has_owner[0] == "false":
+        run_checked(
+            [
+                *bus_command,
+                "org.freedesktop.DBus.StartServiceByName",
+                f"string:{provider}",
+                "uint32:0",
+            ],
+            f"could not start provider {provider}",
+        )
     output = run_checked(
         [
-            "dbus-send",
-            "--session",
-            "--print-reply",
-            "--dest=org.freedesktop.DBus",
-            "/org/freedesktop/DBus",
+            *bus_command,
             "org.freedesktop.DBus.GetNameOwner",
             f"string:{provider}",
         ],
@@ -718,18 +746,50 @@ def run_monitored_speech(
 
 def verify_voice(
     voice: str, capture_audio: bool, snap_output_dir: Path
-) -> AudioStats | None:
+) -> list[tuple[str, AudioStats | None]]:
     ensure_voice_component(voice, snap_output_dir)
     phrase = phrase_for_voice(voice)
-    return verify_speech(PIPER_PROVIDER, voice, phrase, capture_audio)
+    identifiers = list_provider_voices()
+    variants = speaker_variants(voice, identifiers)
+    if "#" not in voice:
+        # A plain model ID must cover every speaker, not silently test a subset.
+        num_speakers = model_speaker_count(voice)
+        if num_speakers == 1:
+            expected = {voice}
+        else:
+            expected = {f"{voice}#{index}" for index in range(num_speakers)}
+        listed = {
+            identifier
+            for identifier in identifiers
+            if identifier.partition("#")[0] == voice
+        }
+        if listed != expected:
+            raise SpeechCheckError(
+                f"{voice}: expected {num_speakers} speaker identifier(s)"
+                f" {sorted(expected)}, provider lists {sorted(listed)}"
+            )
+    owner = get_service_owner(PIPER_PROVIDER)
+    return [
+        (
+            identifier,
+            verify_speech(PIPER_PROVIDER, identifier, phrase, capture_audio, owner),
+        )
+        for identifier in variants
+    ]
 
 
 def verify_speech(
-    provider: str, voice: str, phrase: str, capture_audio: bool
+    provider: str,
+    voice: str,
+    phrase: str,
+    capture_audio: bool,
+    provider_owner: str | None = None,
 ) -> AudioStats | None:
     with tempfile.TemporaryDirectory() as directory:
         recording_path = Path(directory) / "speech.wav"
-        owner = get_service_owner(provider)
+        owner = (
+            provider_owner if provider_owner is not None else get_service_owner(provider)
+        )
         monitor_output = run_monitored_speech(
             voice, phrase, capture_audio, recording_path, owner, provider
         )
@@ -758,25 +818,26 @@ def run_voice_check(voice: str, capture_audio: bool, snap_output_dir: Path) -> i
 def run_provider_check(
     provider_name: str,
     voice: str,
-    verification: Callable[[], AudioStats | None],
+    verification: Callable[[], list[tuple[str, AudioStats | None]]],
 ) -> int:
     previous_sigterm_handler = signal.signal(signal.SIGTERM, handle_sigterm)
     try:
         try:
-            stats = verification()
+            results = verification()
         except (SpeechCheckError, OSError, EOFError, wave.Error) as error:
             print(f"{voice}: {error}", file=sys.stderr)
             return 1
     finally:
         signal.signal(signal.SIGTERM, previous_sigterm_handler)
 
-    if stats is not None:
-        print(
-            f"{voice}: verified {provider_name} request and audio "
-            f"(RMS {stats.rms:.2f}, peak {stats.peak})"
-        )
-    else:
-        print(f"{voice}: verified {provider_name} request")
+    for identifier, stats in results:
+        if stats is not None:
+            print(
+                f"{identifier}: verified {provider_name} request and audio "
+                f"(RMS {stats.rms:.2f}, peak {stats.peak})"
+            )
+        else:
+            print(f"{identifier}: verified {provider_name} request")
     return 0
 
 

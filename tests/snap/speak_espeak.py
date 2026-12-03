@@ -5,7 +5,10 @@ import argparse
 import os
 import sys
 
-from speech_check import ESPEAK_PROVIDER, run_provider_check, verify_speech
+if __package__:
+    from .speech_check import ESPEAK_PROVIDER, run_provider_check, verify_speech
+else:
+    from speech_check import ESPEAK_PROVIDER, run_provider_check, verify_speech
 
 TEST_PHRASE = "Hello, world!"
 DEFAULT_VOICE = "Alex"
@@ -28,9 +31,14 @@ def main(argv: list[str] | None = None) -> int:
     return run_provider_check(
         "eSpeak",
         args.voice,
-        lambda: verify_speech(
-            ESPEAK_PROVIDER, args.voice, TEST_PHRASE, args.capture_audio
-        ),
+        lambda: [
+            (
+                args.voice,
+                verify_speech(
+                    ESPEAK_PROVIDER, args.voice, TEST_PHRASE, args.capture_audio
+                ),
+            )
+        ],
     )
 
 

@@ -66,7 +66,7 @@ make SNAPS="speech-provider-piper speech-provider-espeak orca-spiel" build
 workshop run audible test
 ```
 
-Run `workshop refresh <name>` after changing the workshop definitions or the SDK's hooks (for example, to install `dbus-bin`), and `workshop restore <name>` to reset a workshop to its freshly-set-up base state. Inside a workshop shell, action scripts live in `tasks/` and `speech-provider-piper/tests/`.
+Run `workshop refresh <name>` after changing the workshop definitions or the SDK's hooks (for example, to install `dbus-bin`), and `workshop restore <name>` to reset a workshop to its freshly-set-up base state. Inside a workshop shell, orchestration scripts live in `tasks/` and speech checks live in `tests/snap/`; tests of the speech harness live in `tests/unit/`.
 
 ### Speaking voices
 
