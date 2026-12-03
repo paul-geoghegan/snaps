@@ -349,7 +349,7 @@ class PiperSpeechTests(unittest.TestCase):
             patch.dict(
                 os.environ,
                 {
-                    "PIPER_CAPTURE_AUDIO": "1",
+                    "SPEECH_CAPTURE_AUDIO": "1",
                     "SNAP_OUTPUT_DIR": "output/test-snaps",
                 },
             ),
@@ -368,32 +368,35 @@ class PiperSpeechTests(unittest.TestCase):
 
     def test_audible_workshop_action_does_not_capture_audio(self) -> None:
         root = Path(__file__).resolve().parents[2]
-        action = yaml.safe_load((root / ".workshop/audible.yaml").read_text())[
-            "actions"
-        ]["speak"]
+        actions = yaml.safe_load((root / ".workshop/audible.yaml").read_text())["actions"]
         with tempfile.TemporaryDirectory() as directory:
-            script = Path(directory) / "tests/snap/speak_piper_voices.py"
-            script.parent.mkdir(parents=True)
+            scripts = Path(directory) / "tests/snap"
+            scripts.mkdir(parents=True)
             (Path(directory) / "tests/__init__.py").touch()
-            (script.parent / "__init__.py").touch()
-            script.write_text(
-                "import os, sys\n"
-                "print(os.environ.get('PIPER_CAPTURE_AUDIO'))\n"
-                "print(*sys.argv[1:], sep='\\n')\n"
-            )
-            result = subprocess.run(
-                ["bash", "-c", action, "workshop", "en_GB-alan-medium"],
-                cwd=directory,
-                env={**os.environ, "PIPER_CAPTURE_AUDIO": "1"},
-                text=True,
-                capture_output=True,
-                check=True,
-            )
-        self.assertEqual(result.stdout.splitlines(), ["0", "en_GB-alan-medium"])
+            (scripts / "__init__.py").touch()
+            for action, module, args in (
+                ("speak", "speak_piper_voices", ["en_GB-alan-medium"]),
+                ("speak-espeak", "speak_espeak", ["--voice", "Alex"]),
+            ):
+                with self.subTest(action=action):
+                    (scripts / f"{module}.py").write_text(
+                        "import os, sys\n"
+                        "print(os.environ.get('SPEECH_CAPTURE_AUDIO'))\n"
+                        "print(*sys.argv[1:], sep='\\n')\n"
+                    )
+                    result = subprocess.run(
+                        ["bash", "-c", actions[action], "workshop", *args],
+                        cwd=directory,
+                        env={**os.environ, "SPEECH_CAPTURE_AUDIO": "1"},
+                        text=True,
+                        capture_output=True,
+                        check=True,
+                    )
+                    self.assertEqual(result.stdout.splitlines(), ["0", *args])
 
     def test_workshop_speak_action_accepts_speaker_suffix(self) -> None:
         with (
-            patch.dict(os.environ, {"PIPER_CAPTURE_AUDIO": "0"}),
+            patch.dict(os.environ, {"SPEECH_CAPTURE_AUDIO": "0"}),
             patch(
                 "tests.snap.speak_piper_voices.run_voice_check", return_value=0
             ) as run_voice_check,
@@ -412,7 +415,7 @@ class PiperSpeechTests(unittest.TestCase):
     def test_workshop_speak_action_rejects_unknown_speaker_suffix(self) -> None:
         stderr = io.StringIO()
         with (
-            patch.dict(os.environ, {"PIPER_CAPTURE_AUDIO": "0"}),
+            patch.dict(os.environ, {"SPEECH_CAPTURE_AUDIO": "0"}),
             patch("tests.snap.speak_piper_voices.run_voice_check") as run_voice_check,
             contextlib.redirect_stderr(stderr),
         ):

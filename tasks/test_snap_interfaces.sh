@@ -115,11 +115,9 @@ done
 # flag the speech providers need and installs orca-spiel in devmode. Then
 # connect both providers to orca, and speak with every Piper voice plus
 # eSpeak's selected voice (PIPER_VOICES selects the Piper subset).
-export PIPER_CAPTURE_AUDIO=0
-export ESPEAK_CAPTURE_AUDIO=0
+export SPEECH_CAPTURE_AUDIO=0
 if [ "$HOST_AUDIO" = false ]; then
-  export PIPER_CAPTURE_AUDIO=1
-  export ESPEAK_CAPTURE_AUDIO=1
+  export SPEECH_CAPTURE_AUDIO=1
 fi
 
 tasks/install_snaps.sh "${SNAP_NAMES[@]}"

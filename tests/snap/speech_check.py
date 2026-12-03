@@ -844,11 +844,11 @@ def run_provider_check(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--voice", required=True)
-    parser.add_argument("--capture-audio", action="store_true")
     parser.add_argument("--snap-output-dir", type=Path, default=ROOT / "output/snaps")
     args = parser.parse_args()
 
-    return run_voice_check(args.voice, args.capture_audio, args.snap_output_dir)
+    capture_audio = os.environ.get("SPEECH_CAPTURE_AUDIO") == "1"
+    return run_voice_check(args.voice, capture_audio, args.snap_output_dir)
 
 
 if __name__ == "__main__":

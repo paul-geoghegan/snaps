@@ -348,11 +348,12 @@ class PiperSpeechTests(unittest.TestCase):
 
                 output = synthesis_exchange(":1.6", "Hello, world!", "Alex", "")
                 with (
+                    patch.dict(os.environ, {"SPEECH_CAPTURE_AUDIO": "0"}),
                     patch("tests.snap.speech_check.subprocess.run", side_effect=dbus_send),
                     patch("tests.snap.speech_check.run_monitored_speech", return_value=output),
                     contextlib.redirect_stdout(io.StringIO()) as stdout,
                 ):
-                    self.assertEqual(speak_espeak_main(["--playback-only"]), 0)
+                    self.assertEqual(speak_espeak_main([]), 0)
 
                 self.assertEqual(activation_count, 0 if initially_running else 1)
                 self.assertIn("Alex: verified eSpeak request", stdout.getvalue())
@@ -364,11 +365,12 @@ class PiperSpeechTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 1, "", "service unavailable")
 
         with (
+            patch.dict(os.environ, {"SPEECH_CAPTURE_AUDIO": "0"}),
             patch("tests.snap.speech_check.subprocess.run", side_effect=dbus_send),
             patch("tests.snap.speech_check.run_monitored_speech") as monitored_speech,
             contextlib.redirect_stderr(io.StringIO()) as stderr,
         ):
-            self.assertEqual(speak_espeak_main(["--playback-only"]), 1)
+            self.assertEqual(speak_espeak_main([]), 1)
 
         self.assertIn("service unavailable", stderr.getvalue())
         monitored_speech.assert_not_called()
@@ -383,25 +385,17 @@ class PiperSpeechTests(unittest.TestCase):
                 speak_espeak_main([]),
                 0,
             )
-            self.assertEqual(
-                speak_espeak_main(["--capture-audio"]),
-                0,
-            )
-
-            with patch.dict(os.environ, {"ESPEAK_CAPTURE_AUDIO": "1"}):
-                self.assertEqual(speak_espeak_main(["--playback-only"]), 0)
-            with self.assertRaises(SystemExit):
-                speak_espeak_main(["--playback-only", "--capture-audio"])
+            with patch.dict(os.environ, {"SPEECH_CAPTURE_AUDIO": "1"}):
+                self.assertEqual(speak_espeak_main([]), 0)
 
         self.assertEqual(
             [call.args for call in verify_speech_mock.call_args_list],
             [
                 (ESPEAK_PROVIDER, "Alex", "Hello, world!", False),
                 (ESPEAK_PROVIDER, "Alex", "Hello, world!", True),
-                (ESPEAK_PROVIDER, "Alex", "Hello, world!", False),
             ],
         )
-        self.assertEqual(stdout.getvalue().count("Alex: verified eSpeak request"), 3)
+        self.assertEqual(stdout.getvalue().count("Alex: verified eSpeak request"), 2)
 
     def test_monitored_speech_stops_children_when_interrupted(self) -> None:
         monitor = Mock()
@@ -524,6 +518,16 @@ class PiperSpeechTests(unittest.TestCase):
 
         self.assertEqual(exit_error.exception.code, 128 + signal.SIGTERM)
         self.assertIs(signal.getsignal(signal.SIGTERM), old_handler)
+
+    def test_piper_check_uses_shared_capture_setting(self) -> None:
+        with (
+            patch.dict(os.environ, {"SPEECH_CAPTURE_AUDIO": "1"}, clear=True),
+            patch("sys.argv", ["tests.snap.speech_check", "--voice", "en_GB-alan-medium"]),
+            patch("tests.snap.speech_check.verify_voice", return_value=[]) as verify_voice_mock,
+        ):
+            self.assertEqual(main(), 0)
+
+        self.assertTrue(verify_voice_mock.call_args.args[1])
 
     def test_reject_empty_or_null_test_phrase(self) -> None:
         for phrase in ("", "null\n"):

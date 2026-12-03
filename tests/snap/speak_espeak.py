@@ -17,16 +17,8 @@ DEFAULT_VOICE = "Alex"
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--voice", default=os.environ.get("ESPEAK_VOICE", DEFAULT_VOICE))
-    capture = parser.add_mutually_exclusive_group()
-    capture.add_argument("--capture-audio", action="store_true")
-    capture.add_argument(
-        "--playback-only",
-        action="store_true",
-        help="never record audio, even if ESPEAK_CAPTURE_AUDIO=1",
-    )
     args = parser.parse_args(argv)
-    if not args.playback_only and os.environ.get("ESPEAK_CAPTURE_AUDIO") == "1":
-        args.capture_audio = True
+    capture_audio = os.environ.get("SPEECH_CAPTURE_AUDIO") == "1"
 
     return run_provider_check(
         "eSpeak",
@@ -35,7 +27,7 @@ def main(argv: list[str] | None = None) -> int:
             (
                 args.voice,
                 verify_speech(
-                    ESPEAK_PROVIDER, args.voice, TEST_PHRASE, args.capture_audio
+                    ESPEAK_PROVIDER, args.voice, TEST_PHRASE, capture_audio
                 ),
             )
         ],

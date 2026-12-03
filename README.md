@@ -77,14 +77,16 @@ workshop run silent speak en_GB-alan-medium fr_FR-siwis-medium
 ```
 
 The `speak-espeak` action verifies the eSpeak provider using the `Alex` voice
-by default. Pass `--voice` or set `ESPEAK_VOICE` to select another voice. In
-the silent workshop, `--capture-audio` additionally plays to and records the
-`spiel-test` null sink, which must already exist; the full `silent test` action
-sets it up and checks audio automatically. The audible action only plays
-through the host and never records:
+by default. Pass `--voice` or set `ESPEAK_VOICE` to select another voice.
+For either speak action in the silent workshop, set `SPEECH_CAPTURE_AUDIO=1`
+to record and check audio from the `spiel-test` null sink. The sink must
+already exist; the full `silent test` action sets it up and checks audio
+automatically. Both audible speak actions override the setting to `0`: they
+play through the host without recording.
 
 ```bash
 workshop run silent speak-espeak --voice Alex
+workshop run --env SPEECH_CAPTURE_AUDIO=1 silent speak-espeak --voice Alex
 workshop run audible speak-espeak --voice Alex
 ```
 

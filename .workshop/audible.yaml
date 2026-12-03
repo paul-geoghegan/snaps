@@ -42,9 +42,9 @@ actions:
   #   workshop run audible speak
   #   workshop run audible speak en_GB-alan-medium fr_FR-siwis-medium
   # Ignore capture requests in the environment when using the host server.
-  speak: PIPER_CAPTURE_AUDIO=0 python3 -m tests.snap.speak_piper_voices "$@"
+  speak: SPEECH_CAPTURE_AUDIO=0 python3 -m tests.snap.speak_piper_voices "$@"
 
   # Speaks a test phrase with the eSpeak provider through the host, without
   # recording host audio:
   #   workshop run audible speak-espeak
-  speak-espeak: python3 -m tests.snap.speak_espeak --playback-only "$@"
+  speak-espeak: SPEECH_CAPTURE_AUDIO=0 python3 -m tests.snap.speak_espeak "$@"

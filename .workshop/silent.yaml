@@ -23,8 +23,8 @@ actions:
   #   workshop run silent speak en_GB-alan-medium fr_FR-siwis-medium
   speak: python3 -m tests.snap.speak_piper_voices "$@"
 
-  # Verifies the eSpeak provider receives the selected voice. Add
-  # --capture-audio when the silent null sink is available:
+  # Verifies the eSpeak provider receives the selected voice. Set
+  # SPEECH_CAPTURE_AUDIO=1 when the silent null sink is available:
   #   workshop run silent speak-espeak
   speak-espeak: python3 -m tests.snap.speak_espeak "$@"
 
