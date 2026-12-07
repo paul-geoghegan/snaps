@@ -20,7 +20,7 @@
 # components must have been built into output/snaps (make build).
 #
 # Verifies each requested voice in the D-Bus request, and can also validate
-# captured audio when PIPER_CAPTURE_AUDIO=1.
+# captured audio when SPEECH_CAPTURE_AUDIO=1.
 
 import os
 import shlex
@@ -28,7 +28,11 @@ import sys
 from pathlib import Path
 
 import yaml
-from piper_speech import run_voice_check
+
+if __package__:
+    from .speech_check import run_voice_check
+else:
+    from speech_check import run_voice_check
 
 VOICES_YAML = os.path.join("speech-provider-piper", "voices.yaml")
 
@@ -38,7 +42,7 @@ def main(argv):
         os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
     )
     snap_output_dir = Path(os.environ.get("SNAP_OUTPUT_DIR", "output/snaps"))
-    capture_audio = os.environ.get("PIPER_CAPTURE_AUDIO") == "1"
+    capture_audio = os.environ.get("SPEECH_CAPTURE_AUDIO") == "1"
 
     with open(VOICES_YAML) as file:
         catalog = yaml.safe_load(file)
